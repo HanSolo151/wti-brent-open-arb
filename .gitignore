@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Market data & backtest outputs
+/data/
+/outputs/
+*.csv
+*.pkl
+*.parquet
+*.log
+
+# Secrets / local env
+.env
+*.pem
+*.key
+configs/local*.json
