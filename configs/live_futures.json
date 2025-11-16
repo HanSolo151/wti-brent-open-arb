@@ -7,10 +7,7 @@
   },
   "risk": {
     "exclude_roll_windows": true,
-    "wti_roll_days": [
-      18,
-      24
-    ],
+    "wti_roll_days": [18, 24],
     "brent_roll_days_end": 28,
     "brent_roll_days_start": 3,
     "max_hourly_spread_jump": 0.45,
@@ -31,15 +28,7 @@
   },
   "run": {
     "strategy": "london_ny_drift",
-    "params": {
-      "drift_thresh": 0.25,
-      "london_hour": 3,
-      "ny_entry_hour": 9,
-      "ny_exit_hour": 14
-    },
-    "filters": [
-      "roll_guard",
-      "glitch_guard"
-    ]
+    "params": { "drift_thresh": 0.25, "london_hour": 3, "ny_entry_hour": 9, "ny_exit_hour": 14 },
+    "filters": ["roll_guard", "glitch_guard", "holiday_guard"]
   }
 }

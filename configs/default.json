@@ -9,10 +9,7 @@
   },
   "risk": {
     "exclude_roll_windows": true,
-    "wti_roll_days": [
-      18,
-      24
-    ],
+    "wti_roll_days": [18, 24],
     "brent_roll_days_end": 28,
     "brent_roll_days_start": 3,
     "max_hourly_spread_jump": 0.45,
@@ -38,14 +35,8 @@
   "run": {
     "strategy": "etf_open_fade",
     "cost_per_trade": null,
-    "params": {
-      "gap_thresh_bps": 60.0,
-      "exit_bar_offset": 1
-    },
-    "filters": [
-      "roll_guard",
-      "glitch_guard"
-    ]
+    "params": { "gap_thresh_bps": 60.0, "exit_bar_offset": 1 },
+    "filters": ["roll_guard", "glitch_guard", "holiday_guard"]
   },
   "extra_plugins": []
 }
