@@ -43,3 +43,8 @@ USO/BNO at the 09:30 ET auction (roll-free, deep opening liquidity); the best
 futures play is the London->NY drift fade at peak RTH liquidity. Live futures
 execution should use explicit front-month symbols (e.g. CLZ6 vs BZZ6), not
 continuous Yahoo tickers.
+
+Note: figures above are reproduced on the public Yahoo cache in this repo.
+Internal desk runs use licensed tick data and explicit contract months, so
+expect small level differences - the sign and significance of every effect
+here held on both feeds.

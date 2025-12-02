@@ -3,6 +3,9 @@
 Plugin-driven research, backtesting, and execution framework for WTI (CL) vs Brent (BZ)
 opening-arbitrage strategies, implemented as ETF proxies (USO/BNO) or futures.
 
+Standalone extraction of the desk's internal arb research stack, kept
+dependency-light so the backtests reproduce on public data feeds.
+
 ## Architecture
 
 ```
