@@ -70,6 +70,8 @@ scalar or a list (lists expand as a cartesian product). See `configs/` for examp
 | `etf_open_fade` | USO/BNO 1h | fade 09:30 ET relative gap, exit 11:30 ET |
 | `etf_daily_open_fade` | USO/BNO 1d | fade daily open relative gap, exit at close |
 | `etf_spread_revert` | USO/BNO 1d | fade extreme spread moves (60d z-score) |
+| `ou_spread_revert` | USO/BNO 1d | OU z-score mean reversion with conservative mean/max-hold exit |
+| `futures_daily_spread_revert` | CL/BZ 1d | fade extreme daily dollar-spread z-score, fixed multi-day hold |
 | `london_open_fade` | CL/BZ 1h | fade 03:00 ET spread shock, +2h hold |
 | `london_ny_drift` | CL/BZ 1h | fade London->NY drift at 09:00, exit 14:00 |
 | `london_ny_follow` | CL/BZ 1h | momentum counterpart: trade WITH the drift |

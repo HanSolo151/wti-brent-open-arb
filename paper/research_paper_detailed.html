@@ -1,0 +1,1455 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>WTI-Brent Opening Arbitrage - Research Paper</title>
+<style>
+@page { size: A4; margin: 2.2cm 2cm; }
+body { font-family: Georgia, 'Times New Roman', serif; font-size: 11pt; line-height: 1.45; color: #111; max-width: 100%; margin: 0; }
+h1 { font-size: 22pt; border-bottom: 3px solid #333; padding-bottom: 8px; }
+h2 { font-size: 15pt; border-bottom: 1px solid #999; padding-bottom: 4px; margin-top: 1.6em; page-break-after: avoid; }
+h3 { font-size: 12.5pt; margin-top: 1.4em; page-break-after: avoid; }
+h4 { font-size: 11.5pt; }
+p { text-align: justify; margin: 0.6em 0; }
+code { font-family: Consolas, monospace; font-size: 9.5pt; background: #f2f2f2; padding: 1px 3px; }
+pre { background: #f6f6f6; border: 1px solid #ddd; padding: 10px; font-size: 8.5pt; overflow-x: auto; page-break-inside: avoid; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: 9.5pt; page-break-inside: avoid; }
+th, td { border: 1px solid #bbb; padding: 4px 7px; text-align: left; vertical-align: top; }
+th { background: #ececec; }
+hr { border: none; border-top: 1px solid #bbb; margin: 1.5em 0; }
+ul, ol { margin: 0.5em 0 0.5em 1.5em; }
+li { margin: 0.25em 0; }
+blockquote { border-left: 3px solid #ccc; margin-left: 0; padding-left: 12px; color: #444; }
+strong { color: #000; }
+</style></head><body><h1 id="opening-window-statistical-arbitrage-in-crude-oil-spreads">Opening-Window Statistical Arbitrage in Crude Oil Spreads</h1>
+<h2 id="session-effects-data-artifact-audits-and-a-plugin-driven-research-and-execution-framework">Session Effects, Data-Artifact Audits, and a Plugin-Driven Research and Execution Framework</h2>
+<p><strong>A detailed research paper</strong></p>
+<p><strong>Author:</strong> Aryan Sirsavkar</p>
+<p><strong>Date:</strong> December 2026</p>
+<p><strong>Repository:</strong> <code>wb-arb</code> — WTI vs Brent Opening Arbitrage Framework (open source)</p>
+<p><strong>Status:</strong> Working paper. All results reproduced on public market data feeds.</p>
+<p><strong>Reproducibility:</strong> All trade lists underlying Table 7.1 are archived under <code>paper/results/</code> with a SHA-256 manifest of the input data (<code>MANIFEST.txt</code>). Headline numbers are snapshot-dependent because the vendor feed is unversioned (§7.6).</p>
+<hr />
+<h2 id="abstract">Abstract</h2>
+<p>This paper presents a complete, end-to-end study of opening-window statistical arbitrage between West Texas Intermediate (WTI) and Brent crude oil — the two benchmark crude grades that anchor global oil price discovery. The research asks a deliberately narrow question: <em>does the Brent–WTI spread exhibit exploitable, repeatable mean-reversion around the world's major session opens, after accounting for the data artifacts that make most such backtests unreliable?</em> The answer, on a mixed-frequency sample — decade-plus of daily bars but only ~2.4–2.9 years of hourly bars across futures and ETF proxies — is a <em>qualified, statistically under-powered</em> yes: suggestive of cross-session mean reversion inside specific session windows, contingent on unresolved entry-price and filtering caveats, and only at modest per-trade Sharpe ratios (roughly 0.3–1.8 across the surviving strategies, net of modeled round-trip costs).</p>
+<p>The paper makes four contributions. First, it documents a <strong>data audit</strong> that identifies three artifacts capable of manufacturing or destroying apparent edges in continuous-contract Yahoo data: asynchronous CL/BZ contract rolls, half-hour <code>BZ=F</code> feed ping-pongs across contract months, and an illiquid 18:00 ET Globex open on daily bars. Second, it specifies a <strong>family of session-timed fade strategies</strong> — the 09:30 ET USO/BNO opening-gap fade, the 03:00 ET London-open shock fade, the London→New York drift fade, and daily-frequency OU and z-score spread-reversion variants — each defined with exact entry/exit rules, thresholds, and cost models. Third, it reports <strong>clean net-of-cost results</strong> (Table 7.1, reproduced on the current cache): the session-window plays earn profit factors of ~1.9–4.5 with t-statistics of 1.5–2.5 over samples of 17–63 trades, while an exact momentum mirror of the <code>london_ny_drift</code> trades (<code>london_ny_follow</code>, PF ≈ 0.15, mean −$0.305/bbl, t ≈ −3.4 on the identical 22-trade sample — see Sections 6.8 and 7.4) loses as reversion theory predicts, ruling out a simple sign artifact — though, as Section 7.4 explains, a same-trades mirror carries no independent information beyond that. Fourth, it describes the <strong>plugin architecture</strong> (<code>wb_arb</code>) that unifies data providers, risk filters, strategies, metrics, and execution so that the exact signal code path used in research is the one used for paper and (dry-run-gated) live trading.</p>
+<p>The honest verdict is that opening arbitrage on WTI/Brent shows a <em>suggestive but under-powered</em> cross-session mean-reversion pattern, not a demonstrated high-frequency free lunch. The pattern is concentrated at liquid session opens and is regime-dependent — most 1h ETF triggers cluster in 2026's elevated-volatility tape on a sample that is only ~2.9 years long. The framework's value is methodological: it shows how to audit a feed before trusting a backtest, how to build controls that falsify the strategy rather than decorate it, and how to keep research and execution on identical code.</p>
+<p><strong>Keywords:</strong> statistical arbitrage, commodity spreads, WTI, Brent, pairs trading, session effects, market microstructure, backtesting, data quality, mean reversion, Ornstein–Uhlenbeck.</p>
+<hr />
+<h2 id="table-of-contents">Table of Contents</h2>
+<ol>
+<li>Introduction</li>
+<li>Background: the WTI–Brent relationship and why it matters</li>
+<li>Literature review and positioning</li>
+<li>Data: inventory, sources, and the artifact audit</li>
+<li>Methodology: pair construction, filters, and the backtesting engine</li>
+<li>Strategy specifications
+   - 6.1 <code>etf_open_fade</code> — the 09:30 ET opening-gap fade
+   - 6.2 <code>etf_daily_open_fade</code> — the daily-frequency variant
+   - 6.3 <code>ou_spread_revert</code> — causal Ornstein–Uhlenbeck reversion
+   - 6.4 <code>etf_spread_revert</code> — 60-day z-score fade
+   - 6.5 <code>futures_daily_spread_revert</code> — futures level z-score
+   - 6.6 <code>london_open_fade</code> — the 03:00 ET London shock fade
+   - 6.7 <code>london_ny_drift</code> — the London→New York drift fade
+   - 6.8 <code>london_ny_follow</code> — the momentum control</li>
+<li>Results</li>
+<li>Negative results: what does not work, and why that is informative</li>
+<li>Statistical interpretation: significance, sample size, and multiple testing</li>
+<li>Regime dependence and the 2026 clustering problem</li>
+<li>Execution architecture: from signal to order</li>
+<li>Risk management</li>
+<li>Limitations and threats to validity</li>
+<li>Related work in practice: the two-factor state-space extension</li>
+<li>Future work</li>
+<li>Conclusion</li>
+<li>References</li>
+</ol>
+<p><strong>Appendices</strong></p>
+<ul>
+<li>A. Mathematical notation and derivations</li>
+<li>B. Full parameter tables</li>
+<li>C. Data dictionary</li>
+<li>D. Strategy pseudocode</li>
+<li>E. Reproduction commands</li>
+<li>F. Figure index</li>
+<li>G. Glossary</li>
+</ul>
+<hr />
+<h2 id="1-introduction">1. Introduction</h2>
+<h3 id="11-the-question">1.1 The question</h3>
+<p>Crude oil is the most economically important physical commodity in the world, and its price discovery is split across two benchmark grades: West Texas Intermediate (WTI), priced at Cushing, Oklahoma, and delivered into the U.S. midcontinent pipeline system, and Brent, priced off North Sea cargoes that set the marginal barrel for roughly two-thirds of globally traded crude. The difference between them — the <strong>Brent–WTI spread</strong>, often quoted as Brent minus WTI in dollars per barrel — is one of the most-watched relative-value objects in commodity markets. It widens when U.S. supply is abundant relative to seaborne supply (pipeline constraints, low export netbacks), and narrows or inverts when U.S. infrastructure binds (the 2011–2014 period in which WTI traded at a persistent discount to Brent, peaking near $27/bbl in October 2011).</p>
+<p>The spread is not a traded instrument; it must be expressed as a position in the two underlying legs — long one benchmark, short the other. Because both legs are deep, liquid, and tightly correlated in levels but driven by partially different fundamental forces (pipeline vs. waterborne logistics, U.S. versus global inventory cycles, freight and insurance premia), the spread is a natural candidate for <strong>statistical arbitrage</strong>: when it dislocates far from its recent equilibrium, trade the convergence.</p>
+<p>This paper asks three concrete questions:</p>
+<ol>
+<li><strong>Is there exploitable mean reversion in the Brent–WTI spread at specific times of day or across sessions?</strong> Prior anecdotal desk lore holds that opening windows — the 09:30 ET U.S. equity open proxying the NYMEX RTH open, and the 03:00 ET London fix window — see transient dislocations that revert within hours.</li>
+<li><strong>Can that reversion be harvested after realistic transaction costs, through the instruments actually available to a small systematic trader (front-month futures CL/BZ, or the roll-free ETF proxies USO/BNO)?</strong></li>
+<li><strong>Are the apparent edges robust to the well-known data artifacts of continuous futures feeds — contract-roll stitches, vendor feed glitches, and illiquid session opens?</strong></li>
+</ol>
+<h3 id="12-what-we-find">1.2 What we find</h3>
+<p>On public data (Yahoo Finance continuous contracts for <code>CL=F</code>, <code>BZ=F</code>, <code>USO</code>, <code>BNO</code>), after cleaning, the honest answer is:</p>
+<ul>
+<li><strong>Suggestive, at the 09:30 ET opening auction</strong> — fading relative opening gaps above ~50–60 bps in the USO/BNO pair earns roughly +10–12 bps <em>net</em> of a 6 bps round-trip cost (≈16–18 bps gross), with profit factors of 1.85–2.02 and t-statistics of 1.82–1.84 over 46–63 trades spanning roughly <strong>January 2024–December 2026</strong> (~2.9 years of hourly data; the 16-year history exists only at daily frequency). All but a handful of triggers cluster in 2025–2026 (Section 7.3).</li>
+<li><strong>Thin evidence, in the London session</strong> — the London→New York drift fade shows PF ≈ 4.47, t = 2.51 over only 22 trades (18 of them in 2026), and the 03:00 ET London-open shock fade shows PF ≈ 2.74, t = 1.51 over 17 trades, on ~2.4 years of hourly futures data.</li>
+<li><strong>Weak-to-mixed at daily frequency</strong> — the daily ETF gap fade is weak (PF 1.21, t = 1.34 over 601 trades) and the causal OU variant loses money outright (PF 0.23, t = −1.98). A daily futures level z-score variant <em>appears</em> profitable after filtering (PF ≈ 1.9 over 403 trades), but Section 7.6 shows its holds span contract-roll windows in ~93% of cases and the small roll-clean subset shows no detectable edge — the result cannot be separated from the artifact with the data available.</li>
+<li><strong>The sign pattern is consistent with cross-session reversion</strong>: an exact momentum mirror of the <code>london_ny_drift</code> trades (<code>london_ny_follow</code>, PF ≈ 0.15, mean −$0.305/bbl, t ≈ −3.4 on the identical 22-trade sample) loses as reversion predicts — ruling out a sign error, though a same-trades mirror carries no independent information (Section 7.4).</li>
+</ul>
+<h3 id="13-why-the-framing-matters">1.3 Why the framing matters</h3>
+<p>Most published and retail "pairs trading" backtests on commodity spreads fail silently because of three compounding problems: (i) the spread is not stationary — its equilibrium moves with infrastructure, sanctions, and freight regimes, so static-mean reversion reads structural breaks as tradeable extremes; (ii) continuous-contract data stitches roll windows that print as fake $3–14/bbl jumps; and (iii) intraday edges at modest Sharpe are extremely sensitive to entry-time liquidity assumptions. This paper's contribution is as much about <em>method</em> as about the specific strategies: the audit, the controls, and the plugin architecture are the durable artifacts.</p>
+<h3 id="14-roadmap">1.4 Roadmap</h3>
+<p>Section 2 reviews the economics of the WTI–Brent spread. Section 3 positions the work in the literature. Section 4 is the data audit — the most consequential section for anyone reproducing commodity-spread backtests. Section 5 specifies the framework and metrics. Section 6 gives exact strategy specifications. Section 7 reports results. Sections 8–10 analyze failures, statistics, and regime dependence. Sections 11–12 cover execution and risk. Section 13 discusses validity. Section 14 sketches the research extension toward a two-factor state-space model. Section 15 lists future work. Appendices contain notation, parameters, pseudocode, and reproduction instructions.</p>
+<hr />
+<h2 id="2-background-the-wtibrent-relationship">2. Background: the WTI–Brent relationship</h2>
+<h3 id="21-why-two-crude-benchmarks-exist">2.1 Why two crude benchmarks exist</h3>
+<p>WTI is a light, sweet crude delivered at Cushing, Oklahoma — the pricing point for U.S. inland crude and the underlying of NYMEX WTI futures (contract code <code>CL</code>). Brent is a basket-based assessment of North Sea crude loadings, maintained by S&amp;P Global Platts / ICE, underlying ICE Brent futures (contract code <code>BZ</code>, also traded on NYMEX). The two grades differ in quality (Brent is slightly heavier, more sour on average) but trade as near-substitutes in the Atlantic basin; the spread between them is dominated by <strong>logistics and location premia</strong>, not quality.</p>
+<p>The structural drivers of the spread include:</p>
+<ul>
+<li><strong>Pipeline and export capacity.</strong> When U.S. production exceeds takeaway capacity to the coast, WTI backs up at Cushing and trades at a discount to Brent. The 2011–2014 shale era produced sustained discounts exceeding $20/bbl; the 2023–2024 period saw discounts of $3–8/bbl as Permian takeaway remained tight.</li>
+<li><strong>Export economics.</strong> U.S. crude export bans (pre-2015) decoupled WTI from global prices; since the 2015 export liberalization, WTI's discount is arbitraged through waterborne exports, compressing but not eliminating the spread.</li>
+<li><strong>Inventory cycles.</strong> Cushing inventories (reported weekly by EIA) versus ARA (Amsterdam–Rotterdam–Antwerp) and floating storage drive relative value.</li>
+<li><strong>Geopolitical and freight premia.</strong> Sanctions on Russian crude (post-2022) rerouted barrels through India and Turkey, changing which grades clear where; war-risk insurance and tanker rates feed directly into delivered Brent versus delivered WTI economics.</li>
+<li><strong>Refinery demand patterns.</strong> U.S. Gulf Coast versus Northwest Europe refinery outages shift relative crude slate demand.</li>
+</ul>
+<h3 id="22-the-spread-as-a-tradeable-object">2.2 The spread as a tradeable object</h3>
+<p>Let <code>P_WTI,t</code> and <code>P_Brent,t</code> be contemporaneous prices of the front-month futures (or ETF proxies). The simplest spread is the dollar difference:</p>
+<pre><code>S_t = P_Brent,t − P_WTI,t        [$/bbl]
+</code></pre>
+<p>or in log terms:</p>
+<pre><code>s_t = ln P_Brent,t − ln P_WTI,t  [log points]
+</code></pre>
+<p>A position "long the spread" buys Brent and sells WTI (one barrel each); "short the spread" does the reverse. Because futures contracts are 1,000 barrels, one spread unit ≈ $1,000 per $1/bbl of spread move; ETF proxies trade in share units with the same economic direction (BNO ≈ Brent exposure, USO ≈ WTI exposure), which makes them attractive for small accounts because they avoid futures margin and roll management — at the cost of expense ratios, tracking error, and contango roll drag embedded in the ETF price.</p>
+<h3 id="23-session-structure">2.3 Session structure</h3>
+<p>Both markets trade nearly around the clock on different venues, which creates the session windows this paper exploits:</p>
+<table>
+<thead>
+<tr>
+<th>Window (ET)</th>
+<th>Venue / event</th>
+<th>Typical character</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>18:00–03:00</td>
+<td>CME Globex reopen / thin Asian hours</td>
+<td>Low volume; on daily bars, the "Open" is stamped here and is <strong>not tradable</strong></td>
+</tr>
+<tr>
+<td>03:00–08:00</td>
+<td>London pre-open / ICE activity, UK data</td>
+<td>Brent discovery; WTI follows with a lag; spread moves here are candidate fades</td>
+</tr>
+<tr>
+<td>08:30</td>
+<td>U.S. macro data (EIA inventory Wed, CPI, NFP)</td>
+<td>Volatility bursts; EIA Wednesday 10:30 prints are the biggest crude-specific event</td>
+</tr>
+<tr>
+<td>09:00</td>
+<td>NYMEX RTH open</td>
+<td>Liquidity peak begins (~28–31k WTI contracts/hr, ~3.6–4.4k Brent)</td>
+</tr>
+<tr>
+<td>09:30</td>
+<td>U.S. equity open; ETF auction</td>
+<td>Deepest ETF liquidity; the <code>etf_open_fade</code> entry</td>
+</tr>
+<tr>
+<td>11:30</td>
+<td>Late-morning consolidation</td>
+<td>Used as the ETF fade exit; most reversion is complete by then</td>
+</tr>
+<tr>
+<td>14:00</td>
+<td>NYMEX afternoon / ICE close overlap</td>
+<td>Used as the <code>london_ny_drift</code> exit</td>
+</tr>
+<tr>
+<td>16:00</td>
+<td>U.S. equity close; ETF close</td>
+<td>Daily-fade exit</td>
+</tr>
+<tr>
+<td>17:00</td>
+<td>NYMEX settlement-related prints</td>
+<td>—</td>
+</tr>
+<tr>
+<td>18:00</td>
+<td>Globex reopen</td>
+<td><strong>Illiquid</strong> — the artifact documented in Section 4.3</td>
+</tr>
+</tbody>
+</table>
+<p>The economic intuition for session-timed fades: the Brent leg responds first to European newsflow and positioning (ICE Brent is the marginal global price), while the WTI leg is anchored to U.S. inventory data and equity-market risk sentiment. During the London session the spread can drift on flow imbalances between the two venues; when U.S. hours begin and both legs are priced by the same macro tape, part of that drift reverts. The <code>london_ny_drift</code> strategy formalizes exactly this hypothesis.</p>
+<h3 id="24-contract-specifications-and-roll-mechanics">2.4 Contract specifications and roll mechanics</h3>
+<p>NYMEX CL and BZ futures trade in monthly contract months (CL: Feb/Apr/Jun/Aug/Oct/Dec plus all months since 2021 additions; BZ similar). The continuous Yahoo tickers <code>CL=F</code>/<code>BZ=F</code> splice front-month contracts using an undisclosed roll rule. Two consequences matter enormously for spread backtests:</p>
+<ol>
+<li><strong>Asynchronous rolls.</strong> CL typically rolls around days 18–24 of the month; BZ around days 28–3. On roll days the stitched spread jumps by the calendar spread between adjacent contract months — observed jumps of <strong>$3–14/bbl</strong> — which is an index artifact, not a tradable price.</li>
+<li><strong>Contract-month basis.</strong> Even outside roll windows, <code>CL=F</code> and <code>BZ=F</code> may reference different contract months at the same timestamp, embedding a small but real basis difference that drifts.</li>
+</ol>
+<p>Section 4 quantifies these; Section 5 describes the filters that remove them.</p>
+<hr />
+<h2 id="3-literature-review-and-positioning">3. Literature review and positioning</h2>
+<h3 id="31-statistical-arbitrage-and-pairs-trading">3.1 Statistical arbitrage and pairs trading</h3>
+<p>The intellectual lineage runs from the pairs-trading literature of the 2000s (Gatev, Goetzmann, and Rouwenhorst, 2006, who documented distance-method pairs profits in equities) through Gatev's distance and cointegration approaches, to the industrial-strength stat-arb literature of the 2010s (Dornbusch's 1976 exchange-rate overshooting model being the macro ancestor of any "deviation from equilibrium" trade). For commodities specifically, the relevant question is whether spread <em>levels</em> are stationary — and the honest literature answer is usually "no, not unconditionally." Schwartz and Smith (2000) model commodity prices as a sum of a permanent stochastic-trend component and a transitory mean-reverting component, which implies spreads inherit the same non-stationarity.</p>
+<p><strong>Positioning of this work:</strong> rather than claiming a stationary spread, we restrict attention to <strong>session-window transients</strong> — dislocations that form and revert within hours — where stationarity is a much more defensible local approximation, and we handle level non-stationarity by (a) using the ETF proxies for the longest-horizon tests, (b) using short holding periods, and (c) explicitly excluding structural-break episodes via the filters in Section 5.</p>
+<h3 id="32-ornsteinuhlenbeck-and-mean-reversion">3.2 Ornstein–Uhlenbeck and mean reversion</h3>
+<p>The OU process <code>dS_t = θ(μ − S_t)dt + σ dW_t</code> is the canonical continuous-time mean-reversion model. Discretized on daily bars it yields the AR(1)-like regression <code>Δs_t = θ(μ − s_{t−1}) + ε_t</code>, which is exactly what <code>ou_spread_revert</code> estimates causally in a rolling window. The strategy only trades when estimated <code>θ &gt; 0</code> and implied half-life <code>ln2/θ ≤ 60</code> days — i.e., when the data actually supports reversion at a tradeable timescale. This is a deliberate guard against the most common stat-arb failure: fitting a "mean-reverting" model to a random walk and trading noise.</p>
+<h3 id="33-market-microstructure-and-the-opening-auction">3.3 Market microstructure and the opening auction</h3>
+<p>Market microstructure research (e.g., Barclay and Hendershott on price discovery across venues; the literature on call auctions and opening price formation) establishes that opening prices incorporate overnight information imprecisely: liquidity providers demand wider spreads, order flow is one-sided from informed overnight traders, and the first minutes of continuous trading see elevated volatility and reversion as market makers re-price. For a <em>spread</em>, the relevant mechanism is a <strong>differential</strong> opening response: Brent (anchored to ICE/European positioning) and WTI (anchored to NYMEX/U.S. inventory expectations) can gap by different amounts overnight, and the relative gap partially corrects once both markets are simultaneously open and arbitrageurs can trade both legs.</p>
+<p>The ETF proxies add a further microstructure wrinkle: USO/BNO trade on the NYSE Arca equity auction at 09:30 ET with deep retail and institutional flow, and their prices embed the futures' overnight moves plus ETF-specific flows (creation/redemption, expense-ratio decay). The <code>etf_open_fade</code> strategy trades this 09:30 relative gap for exactly two hours.</p>
+<h3 id="34-cross-market-lead-lag-and-session-momentum">3.4 Cross-market lead-lag and session momentum</h3>
+<p>The London→NY drift result connects to the lead-lag literature: European hours' order flow in Brent can lead U.S. hours' WTI price discovery, but the <em>spread</em> — being long Brent / short WTI — tends to give back part of its European-session move when U.S. participants re-balance. The <code>london_ny_follow</code> control tests the alternative hypothesis (momentum continuation) and is inconsistent with it on this sample — subject to the sample caveats in Section 7.4.</p>
+<h3 id="35-contribution-statement">3.5 Contribution statement</h3>
+<p>To our knowledge this is one of few public studies that (i) audits the specific <code>BZ=F</code> feed artifacts that corrupt spread backtests, (ii) pairs session-timed fade strategies with a deliberately losing momentum control, and (iii) ships the identical signal code path for research and IBKR execution. The contribution is methodological rigor applied to a well-known trade idea — the finding that the idea works <em>only</em> in narrow windows, only net of careful cleaning, is itself the result.</p>
+<hr />
+<hr />
+<h2 id="4-data-inventory-sources-and-the-artifact-audit">4. Data: inventory, sources, and the artifact audit</h2>
+<h3 id="41-data-inventory">4.1 Data inventory</h3>
+<p>All data are stored as CSV caches under <code>data/crude/</code> in the repository, refreshed by <code>wb-arb pull --data-source yfinance</code>. Timestamps are normalized to UTC-aware indexes; <code>align_pair()</code> inner-joins the two legs on timestamp and derives ET-session columns (<code>et_date</code>, <code>et_day</code>, <code>et_hour</code>) plus spread helpers (<code>spread = Close_br − Close_wti</code>, <code>d_spread</code> = first difference, <code>div_ret</code> = Brent return minus WTI return).</p>
+<p><strong>Table 4.1 — Data inventory</strong></p>
+<table>
+<thead>
+<tr>
+<th>Instrument</th>
+<th>Role</th>
+<th>1d bars</th>
+<th>1h bars</th>
+<th>5m bars</th>
+<th>1m bars</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CL=F</code> (WTI futures)</td>
+<td>primary</td>
+<td>~6.6k rows, 2000–2026</td>
+<td>~13.6k rows, 2024–2026</td>
+<td>~13.5k rows, ~60d</td>
+<td>~7k rows, ~7d</td>
+</tr>
+<tr>
+<td><code>BZ=F</code> (Brent futures)</td>
+<td>primary</td>
+<td>~4.8k rows, 2007–2026</td>
+<td>~13.7k rows, 2024–2026</td>
+<td>~13.1k rows, ~60d</td>
+<td>~5.3k rows, ~7d</td>
+</tr>
+<tr>
+<td><code>USO</code> (WTI ETF)</td>
+<td>roll-free proxy</td>
+<td>~5.2k rows, 2006–2026</td>
+<td>~5.1k rows, 2024–2026</td>
+<td>~4.6k rows, ~60d</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>BNO</code> (Brent ETF)</td>
+<td>roll-free proxy</td>
+<td>~4.2k rows, 2010–2026</td>
+<td>~5.1k rows, 2024–2026</td>
+<td>~4.6k rows, ~60d</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>Two coverage facts shape the analysis. First, the <strong>daily futures history is long</strong> (~19–26 years for CL, ~19 for BZ) but the <strong>hourly futures history is short</strong> (~2 years, 2024–2026) — so all session-timed futures strategies are necessarily evaluated on a small, recent window. Second, the <strong>ETF daily history is ~15–20 years</strong> but ETF hourly data is also ~2 years; the ETF strategies' longest backtests (the 601-trade <code>etf_daily_open_fade</code> run) are daily-frequency.</p>
+<h3 id="42-artifact-1-asynchronous-contract-rolls">4.2 Artifact 1 — Asynchronous contract rolls</h3>
+<p>Continuous front-month tickers roll at different times for the two legs. <code>CL=F</code> rolls around <strong>days 18–24</strong> of the month; <code>BZ=F</code> around <strong>days 28–3</strong>. Between those windows the stitched series jumps by the inter-month spread of the underlying contracts.</p>
+<p><strong>Observed effect:</strong> spread jumps of <strong>$3–14/bbl on roll days</strong> — e.g., 2026-04-01, 2026-10-01, 2026-12-01 in the sample. These are not tradable prices: no trader could have captured a $10/bbl "spread move" because it is an artifact of the index stitching rule.</p>
+<p><strong>Consequence if unfiltered:</strong> any z-score or reversion strategy that includes roll days sees enormous fake signals and produces garbage backtests — typically <em>inflated</em> apparent mean reversion (the spread "snaps back" when the next roll occurs) or catastrophic fake losses, depending on sign.</p>
+<p><strong>Mitigation (<code>roll_guard</code>):</strong> <code>RiskConfig</code> stores <code>wti_roll_days = (18, 24)</code>, <code>brent_roll_days_end = 28</code>, <code>brent_roll_days_start = 3</code>; the filter drops every bar whose <code>et_date</code> falls in either window. This is causal — it uses only the calendar day-of-month, not future information. <code>validate_signal()</code> also rejects any signal generated inside a roll window, so the same rule protects live dispatch.</p>
+<h3 id="43-artifact-2-bzf-half-hour-feed-glitches">4.3 Artifact 2 — <code>BZ=F</code> half-hour feed glitches</h3>
+<p>On 5-minute and 1-hour bars, Yahoo's <code>BZ=F</code> series <strong>periodically ping-pongs $2.6–7.0/bbl across contract months</strong> at characteristic times: 03:30, 05:30, 08:30, and 11:30 ET. On 2026-09-24 the feed printed +5.21, −5.33, +5.67 within a single session.</p>
+<p>This is catastrophic for two reasons. First, the glitch times overlap the very session windows the strategies target (the 03:00 London window and the 08:30/09:00 NYMEX window). Second, the ping-pong prints look exactly like "spread shocks," so unfiltered backtests manufacture fake fade signals — and, because the glitch mean-reverts mechanically, <strong>fake edge</strong>.</p>
+<p><strong>Mitigation (<code>glitch_guard</code>):</strong> the filter drops any session (<code>et_date</code>) where <code>|d_spread| &gt; thr_d</code> ($/bbl) or <code>|div_ret| &gt; thr_r</code> on any bar, with <code>thr_d = 0.45 × s</code> and <code>thr_r = 0.008 × s</code>, where <code>s</code> is the median bar spacing in hours (so the per-hour calibration is preserved on 1h bars and relaxes ~24× on 1d bars — see Section 7.6). The base thresholds sit well above genuine hourly spread moves (~$0.10–0.30/bbl typical) and well below the glitch magnitudes ($2.6–7.0/bbl).</p>
+<p><strong>Causality caveat (important).</strong> Calling this filter "causal" is only half true. The <em>predicate</em> uses completed bars, but the <em>action</em> drops the <strong>entire session</strong> — so a 09:00 ET entry decision depends on whether any bar later that day (e.g., 13:00) printed a glitch. For strategies whose holding window lies inside the session, this is a mild form of lookahead: sessions containing large in-hold moves are removed <em>after the fact</em>, which can selectively delete losing trades (a fade that keeps losing into a big spread move often coincides with the session being dropped). A strictly causal variant would evaluate the predicate only on bars up to the entry timestamp, or drop only the glitch <em>bars</em>. This is flagged again in Section 13; for the ETF strategies it is moot because <code>glitch_guard</code> no-ops on <code>AssetClass.ETF</code>.</p>
+<p><strong>Lesson generalized:</strong> for any relative-value backtest on a retail/vendor continuous feed, audit the <em>difference series</em> for bimodal jump distributions before trusting anything. A histogram of <code>d_spread</code> with mass at ±$5 is the smoking gun.</p>
+<h3 id="44-artifact-3-the-illiquid-1800-et-daily-open">4.4 Artifact 3 — The illiquid 18:00 ET "daily open"</h3>
+<p>On <strong>daily bars</strong>, <code>Open</code> is stamped at the 18:00 ET Globex reopen — the thinly traded reopen of the CME trading day. At that hour, <code>BZ=F</code> volume is near zero and bid-ask bounce dominates pricing.</p>
+<p>The audit caught this the hard way: a naive "fade the daily opening relative gap" backtest produced a spectacular result — t = +8.66, +$0.31/bbl — until the 1D open prices were matched against 5-minute bars. Entering at liquid evening hours (19:00–20:00 ET, after the reopen settles) flips the edge <strong>negative</strong> (−$0.16 to −$0.20/bbl). The apparent edge was entirely bid-ask bounce at an untradeable timestamp.</p>
+<p><strong>Lesson encoded in the strategy set:</strong> entries happen at liquid session opens — the 09:30 ET ETF auction, or the 09:00 ET NYMEX RTH open — never at the daily bar's <code>Open</code> field. For daily strategies, entry is taken at the next session's open <em>after</em> the signal bar closes, which on continuous futures data is still the 18:00 reopen price; the futures daily strategies therefore rely on <code>spr_open</code> differences rather than intraday microstructure, and their results are interpreted accordingly.</p>
+<h3 id="45-session-liquidity-profile">4.5 Session liquidity profile</h3>
+<p>Hourly-bar volumes (2024–2026 sample) quantify where the strategies may trade:</p>
+<table>
+<thead>
+<tr>
+<th>ET hour</th>
+<th>WTI contracts/hr (approx.)</th>
+<th>Brent contracts/hr (approx.)</th>
+<th>Tradability</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>03:00</td>
+<td>low</td>
+<td>low–moderate</td>
+<td>Tradable; London fix flow</td>
+</tr>
+<tr>
+<td>08:00–09:00</td>
+<td>rising</td>
+<td>rising</td>
+<td>Tradable; pre-RTH</td>
+</tr>
+<tr>
+<td>09:00–10:00</td>
+<td><strong>~28–31k</strong></td>
+<td><strong>~3.6–4.4k</strong></td>
+<td>Peak RTH liquidity</td>
+</tr>
+<tr>
+<td>11:30</td>
+<td>moderate</td>
+<td>moderate</td>
+<td>ETF fade exit</td>
+</tr>
+<tr>
+<td>14:00</td>
+<td>moderate</td>
+<td>moderate</td>
+<td><code>london_ny_drift</code> exit</td>
+</tr>
+<tr>
+<td>18:00</td>
+<td>near zero (BZ)</td>
+<td>near zero</td>
+<td><strong>Do not trade</strong></td>
+</tr>
+</tbody>
+</table>
+<p>The Brent leg is consistently ~7–8× thinner than WTI in the Yahoo feed. Note that NYMEX <code>BZ</code> and <code>CL</code> futures are both 1,000-barrel contracts, so the gap reflects <em>trading activity</em>, not contract size — which makes the liquidity asymmetry more, not less, important for execution cost.</p>
+<h3 id="46-cost-model">4.6 Cost model</h3>
+<p>Costs are charged per round trip and are deliberately conservative:</p>
+<ul>
+<li><strong>ETF strategies:</strong> 6 bps round trip across both legs (<code>default_cost = 0.0006</code> in log-return units ≈ 6 bps of notional). This covers two ETF spreads (USO + BNO) plus retail commissions.</li>
+<li><strong>Futures strategies:</strong> $0.04/bbl round trip across both legs (<code>default_cost = 0.04</code> in $/bbl units) — roughly 1–2 ticks on each leg plus exchange fees, assuming spread-leg limit orders at mid.</li>
+</ul>
+<p>These are <em>modeled</em> costs, not measured slippage. Section 11 discusses why live slippage will be worse, particularly on the Brent leg and on fast-moving open prints.</p>
+<hr />
+<h2 id="5-methodology-pair-construction-filters-and-the-backtesting-engine">5. Methodology: pair construction, filters, and the backtesting engine</h2>
+<h3 id="51-alignment-and-derived-columns">5.1 Alignment and derived columns</h3>
+<p><code>align_pair(wti_df, brent_df)</code> performs an <strong>inner join</strong> on timestamp after suffixing OHLCV columns (<code>_wti</code>, <code>_br</code>). Inner join is correct: a bar is only usable if <em>both</em> legs printed. It then computes:</p>
+<pre><code>spread   = Close_br − Close_wti          # $/bbl level
+ d_spread = spread.diff()                # $/bbl hourly/daily change
+div_ret  = ret_br − ret_wti              # relative return difference
+et_date, et_day, et_hour                # America/New_York session fields
+</code></pre>
+<p>Session fields are computed in <code>America/New_York</code> regardless of the storage timezone, so all strategy logic keys on ET hours consistently.</p>
+<h3 id="52-the-filter-chain">5.2 The filter chain</h3>
+<p>Every strategy receives <code>filters: List[RiskFilterPlugin]</code> and applies them to the aligned frame before generating trades, in configured order. The shipped filters:</p>
+<table>
+<thead>
+<tr>
+<th>Filter</th>
+<th>What it removes</th>
+<th>Trigger</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>roll_guard</code></td>
+<td>CL roll days 18–24, BZ roll days 28–3 (~35–45% of days)</td>
+<td><code>et_day</code> in configured windows; futures only</td>
+</tr>
+<tr>
+<td><code>glitch_guard</code></td>
+<td><code>BZ=F</code> ping-pong sessions</td>
+<td><code>|d_spread| &gt; $0.45·s</code> or <code>|div_ret| &gt; 80bps·s</code> on any bar in session, <code>s</code> = median bar spacing in hours — <strong>session-level, so non-causal w.r.t. intraday entries (see §4.3 caveat); futures only</strong></td>
+</tr>
+<tr>
+<td><code>holiday_guard</code></td>
+<td>NYSE/NYMEX full-holiday sessions</td>
+<td><code>et_date</code> in 2024–2027 holiday table</td>
+</tr>
+<tr>
+<td><code>vol_regime</code> (optional)</td>
+<td>Dead low-volatility bars</td>
+<td>20-bar <code>d_spread</code> std &lt; $0.03</td>
+</tr>
+</tbody>
+</table>
+<p>Filter rejections are counted per filter name and reported in <code>BacktestSummary.filtered_counts</code>, so the audit trail shows <em>how much</em> data was removed and <em>why</em>. Two important scoping facts:</p>
+<ul>
+<li><strong>Roll and glitch guards apply only to <code>AssetClass.FUTURES</code>.</strong> Both plugins early-return for ETF strategies, so the USO/BNO backtests effectively run unfiltered (the <code>paper_etf.json</code> config lists them, but they no-op). This is correct in spirit — the artifacts are properties of the continuous <em>futures</em> feed, not the ETFs — but it means ETF results carry no roll/glitch protection and inherit whatever the ETF feed itself contains.</li>
+<li><strong>Roll exclusion is large, not "a few percent."</strong> The union of CL days 18–24 and BZ days 28→3 covers roughly <strong>35–45% of calendar days</strong>. Futures strategies therefore run on roughly 339 clean days in the recent window — consistent with the <code>london_ny_follow</code> correlation sample. Anyone quoting "the backtest" should state which universe and which filters were active.</li>
+</ul>
+<h3 id="53-strategy-interface">5.3 Strategy interface</h3>
+<p>All strategies implement the <code>StrategyPlugin</code> ABC with two methods:</p>
+<pre><code class="language-python">generate_trades(aligned_df, filters, cfg, params, cost_override)
+    -&gt; (List[TradeRecord], Dict[str, int] rejected_counts)
+
+latest_signal(aligned_df, filters, cfg, params)
+    -&gt; Optional[Signal]
+</code></pre>
+<p>The dual interface is the framework's core design decision: <code>generate_trades</code> powers the backtest; <code>latest_signal</code> powers live dispatch. Because both call the <em>same</em> code path — same filters, same parameters, same math — a signal that is not reproducible in production cannot exist in research. This "parity by construction" eliminates the most common live-trading failure mode: research/live divergence.</p>
+<p><code>TradeRecord</code> captures entry/exit timestamps, side, per-leg entry/exit prices, gross PnL, cost, net PnL, unit (<code>bps</code> for ETFs, <code>$</code> for futures), and free-form <code>metadata</code> (z-scores, theta, exit reasons). <code>Signal</code> captures the intended side, entry/exit labels, signal value vs. threshold, and symbol routing.</p>
+<h3 id="54-metrics">5.4 Metrics</h3>
+<p><code>compute_summary()</code> derives, from the ordered trade list:</p>
+<ul>
+<li><strong>Win rate</strong> = fraction of trades with <code>net_pnl &gt; 0</code>.</li>
+<li><strong>Avg net / total net</strong> = mean and sum of per-trade net PnL (in the strategy's unit).</li>
+<li><strong>Profit factor (PF)</strong> = gross wins / |gross losses|; capped at 99 for degenerate all-win samples.</li>
+<li><strong>Sharpe</strong> = <code>(mean_net / std_net) × sqrt(trades_per_year)</code> — a <em>per-trade</em> Sharpe annualized by observed trade frequency, not a daily-return Sharpe. <code>trades_per_year = n / years</code> where <code>years</code> is the span from the <strong>first to the last trade entry</strong> (floored at 0.25 years), <em>not</em> the full data window — so the same trade list can print different Sharpes on different cache snapshots if the first or last trigger moves. This matters for interpretation (see Sections 7.6 and 9).</li>
+<li><strong>Sortino</strong> = same with downside deviation.</li>
+<li><strong>t-stat</strong> = <code>mean_net / (std_net / sqrt(n))</code> — the classical per-trade significance test.</li>
+<li><strong>Max drawdown</strong> = min of cumulative net PnL minus running max (in PnL units).</li>
+<li><strong>Yearly breakdown</strong> = per-calendar-year trade count, win rate, avg, and total.</li>
+</ul>
+<p>One subtlety: <code>trades_per_year</code> uses <code>span_days/365.25</code> with a floor of 0.25 years, so annualization on short samples is coarse. All headline metrics should be read alongside the raw trade counts.</p>
+<h3 id="55-sweep-engine">5.5 Sweep engine</h3>
+<p><code>wb_arb.engine.sweep.run_sweep()</code> evaluates a Cartesian product of parameter grids (<code>--grid '{"gap_thresh_bps":[40,60,80]}'</code>), ranks results by profit factor and Sharpe, and is the tool used to select the headline thresholds reported in Table 7.1. Sweep results are used for <em>sensitivity</em> analysis; the final reported thresholds were chosen on the full sample and should be re-validated out-of-sample before capital deployment (Section 13).</p>
+<hr />
+<h2 id="6-strategy-specifications">6. Strategy specifications</h2>
+<p>Each strategy below gives: economic hypothesis, universe, exact rules, parameters, exit, and cost. Signals are computed on completed bars; note, however, that entries are assumed filled <strong>at the open of the bar that defines the signal</strong> — a print-realism concern analyzed in Section 7.4(iii) and §13.6. All sessions are ET.</p>
+<h3 id="61-etf_open_fade-the-0930-et-opening-gap-fade">6.1 <code>etf_open_fade</code> — the 09:30 ET opening-gap fade</h3>
+<p><strong>Universe:</strong> USO (WTI ETF) vs BNO (Brent ETF), 1h bars. <strong>Hypothesis:</strong> overnight information gaps the two ETFs differently; the relative gap partially reverts during the first two U.S. hours.</p>
+<p><strong>Construction.</strong> For each ET session <code>d</code>, take the day's hourly bars. Define:</p>
+<pre><code>gap_d = ln(O_BNO,d / C_BNO,d−1) − ln(O_USO,d / C_USO,d−1)     [log relative gap]
+ret_d = ln(X_BNO / O_BNO) − ln(X_USO / O_USO)                [intraday relative return]
+</code></pre>
+<p>where <code>O</code> is the session's first bar open (≈09:30 ET auction region on the 1h series), <code>C_{d−1}</code> the prior session's last close, and <code>X</code> the price at the exit bar (default <code>exit_bar_offset = 1</code>, i.e., the close of the 10:30–11:30 ET bar ≈ 11:30 ET).</p>
+<p><strong>Rules.</strong> If <code>|gap_d| &gt; gap_thresh_bps</code> (default <strong>60 bps</strong>), take the opposite side: <code>gap &gt; 0</code> → short BNO / long USO (<code>Side.SHORT_SPREAD</code>); <code>gap &lt; 0</code> → long BNO / short USO. Hold from open to the exit bar; no stop.</p>
+<p><strong>PnL.</strong> <code>gross = −sign(gap) × ret_d</code> in log-return units; <code>net = gross − 0.0006</code> (6 bps).</p>
+<p><strong>Parameters:</strong> <code>gap_thresh_bps ∈ {50, 60}</code> reported; <code>exit_bar_offset = 1</code>.</p>
+<h3 id="62-etf_daily_open_fade-daily-variant">6.2 <code>etf_daily_open_fade</code> — daily variant</h3>
+<p>Same hypothesis at daily frequency over ~16 years (601 trades at 60 bps). <code>gap</code> is the daily open-to-prior-close relative log gap; <code>intra</code> is the same-day open-to-close relative log return; enter at the daily open, exit at the same day's close. Result: PF 1.21, Sharpe 0.33, total +41.1% cumulative net over the sample — positive but with a −38.2% max drawdown, i.e., the daily version is a much weaker, regime-exposed variant. The 1h version dominates because it exits before the afternoon's macro noise.</p>
+<h3 id="63-ou_spread_revert-causal-ou-mean-reversion">6.3 <code>ou_spread_revert</code> — causal OU mean reversion</h3>
+<p><strong>Universe:</strong> USO/BNO daily, log spread <code>s_t = ln BNO_t − ln USO_t</code>. <strong>Hypothesis:</strong> when the spread is temporarily extreme <em>and</em> the trailing data supports mean reversion, fade it.</p>
+<p><strong>Estimation (strictly causal, per completed bar <code>t</code>):</strong> over a rolling <code>ou_window = 126</code> days, regress <code>Δs_t</code> on <code>s_{t−1}</code>:</p>
+<pre><code>θ_t = −cov(s_{t−1}, Δs_t) / var(s_{t−1})          # mean-reversion speed
+μ_t = x̄ − ȳ/slope                                 # long-run mean
+half_life_t = ln 2 / θ_t    (only if θ_t &gt; 0)
+σ_t = std(s) over z_window = 60 days
+z_t = (s_t − μ_t) / σ_t
+</code></pre>
+<p><strong>Validity gate:</strong> trade only if <code>θ_t ≥ min_theta = 0.01</code>, <code>half_life ≤ 60</code> days, and <code>z</code> finite — i.e., the window must actually look mean-reverting, not a random walk.</p>
+<p><strong>Entry:</strong> at next session open after a completed bar with <code>|z| ≥ entry_z = 2.0</code>, faded. Optional <code>confirm_reversion</code> (default on) requires the z-score to have already ticked back toward zero versus the prior bar — avoiding catching a still-running move.</p>
+<p><strong>Exit:</strong> first next-open where <code>z</code> crosses <code>exit_z = 0.0</code> (the estimated mean), or <code>max_hold_days = 10</code>, whichever first; residual positions close at end of data.</p>
+<h3 id="64-etf_spread_revert-60-day-z-score-fade">6.4 <code>etf_spread_revert</code> — 60-day z-score fade</h3>
+<p>Simpler daily variant: <code>spr_ret_t = Δ(ln BNO − ln USO)</code>; <code>spr_z_t = spr_ret_t / std(spr_ret, 60d).shift(1)</code> — note the <code>.shift(1)</code> making the denominator strictly pre-sample (no lookahead). If yesterday's <code>|spr_z| &gt; z_thresh = 2.0</code>, fade today's open→close. The shift(1) detail is a subtle but important causality guard worth highlighting: the z-score's denominator uses only returns <em>before</em> the current bar.</p>
+<h3 id="65-futures_daily_spread_revert-futures-level-z-score">6.5 <code>futures_daily_spread_revert</code> — futures level z-score</h3>
+<p><strong>Universe:</strong> CL/BZ daily, dollar spread <code>S_t = Close_BZ − Close_CL</code>. <strong>Hypothesis:</strong> extreme deviations of the spread <em>level</em> from its 180-day mean revert over ~10 days.</p>
+<p><code>spr_z</code> = rolling 180-day z-score of <code>S</code> (min 90 obs). Signal on day <code>t−1</code>'s close; enter at day <code>t</code>'s open spread <code>spr_open</code>; exit at the earlier of <code>t + hold_days − 1</code> filtered bars (<code>hold_days = 10</code>) or <code>max_hold_calendar_days = 21</code> calendar days — the calendar cap exists because a hold counted in filtered bars is not a time-stop (Section 7.6). Cost $0.04/bbl. Each emitted trade is flagged <code>spans_roll_window</code> when its hold crosses a contract-roll window.</p>
+<p><strong>Expected weakness (confirmed in spirit by Section 8):</strong> the Brent–WTI <em>level</em> trends structurally (Section 2.1), so a long-window level z-score mostly measures regime, not dislocation.</p>
+<h3 id="66-london_open_fade-the-0300-et-london-shock-fade">6.6 <code>london_open_fade</code> — the 03:00 ET London shock fade</h3>
+<p><strong>Universe:</strong> CL/BZ 1h futures. <strong>Hypothesis:</strong> the first London-hours bar (03:00 ET) occasionally prints a spread shock (<code>|d_spread|</code> between <code>min_shock = $0.12</code> and <code>max_shock = $0.45</code>/bbl) that partially reverts over the next two hours.</p>
+<p><strong>Rules:</strong> on bars with <code>et_hour == 3</code>, require contiguous hourly spacing (<code>t_diff == 2</code> horizon check), volume above <code>min_wti_volume = 100</code> / <code>min_brent_volume = 50</code> on both entry and exit bars, and shock size in the band. Enter at that bar's close (≈04:00 ET), exit 2 bars later (≈06:00 ET). Fade direction: opposite the shock sign.</p>
+<p>The <strong>upper bound <code>max_shock = $0.45</code> is deliberate</strong> — it coincides with <code>glitch_guard</code>'s ceiling; shocks above it are treated as data artifacts or genuine repricing, not fades. Only 17 trades result — the strategy is rare by construction, which is why its PF 2.74 carries wide error bars.</p>
+<h3 id="67-london_ny_drift-the-londonnew-york-drift-fade">6.7 <code>london_ny_drift</code> — the London→New York drift fade</h3>
+<p><strong>Universe:</strong> CL/BZ 1h futures. <strong>Hypothesis:</strong> the spread's move during European hours (03:00→09:00 ET, measured as <code>drift = S_09:00 − S_03:00</code> where <code>S_h = Open_BZ − Open_CL</code> at hour <code>h</code>) partially reverts during U.S. hours.</p>
+<p><strong>Rules:</strong> for each ET session with valid 03:00, 09:00, and 14:00 ET hourly bars and Brent volume above threshold at entry/exit hours: if <code>|drift| &gt; drift_thresh = $0.25/bbl</code>, enter at the 09:00 ET bar open in the fade direction, exit at the 14:00 ET bar close. PnL = <code>−sign(drift) × (S_14:00 − S_09:00)</code> minus $0.04.</p>
+<p>This is the cleanest <em>futures</em> expression of the session hypothesis and, on the current cache, produces 22 trades, PF 4.47, Sharpe 1.83, t = 2.51 — the only strategy in Table 7.1 that nominally clears the |t| &gt; 2 convention, on the smallest futures sample (Section 7.6 discusses why this needs heavy discounting).</p>
+<h3 id="68-london_ny_follow-the-momentum-control">6.8 <code>london_ny_follow</code> — the momentum control</h3>
+<p>Identical mechanics to <code>london_ny_drift</code> but <code>direction = +sign(drift)</code> — trade <em>with</em> the London drift. Its purpose is falsification: if the fade's edge were a sign/data artifact, the mirror would show symmetric profitability. On the identical 22-trade sample it returns <strong>PF ≈ 0.15, mean −$0.305/bbl, t ≈ −3.4</strong> — deeply negative, as momentum continuation should be if the fade captures real reversion.</p>
+<p>Two honest qualifications on what this control does and does not show. First, the mirror is <em>not</em> independent evidence: its per-trade net is <code>−(fade net) − 2·cost</code>, so its t-statistic is a deterministic function of the fade's — a mirror can never corroborate magnitude, only the sign of the cross-session correlation. Second, the −0.19 drift/NY-move correlation quoted in Section 7.4 is computed on a different (daily, ~339 clean-day) sample and is descriptive context, not the control itself. A genuinely independent falsification still requires a <em>placebo</em> — e.g., shifted-day entries, randomized drift signs, or the lagged-entry test of Section 15 — which remains future work.</p>
+<hr />
+<h2 id="7-results">7. Results</h2>
+<p>All results below are <strong>net of the stated cost model</strong>, on the public Yahoo cache. Filter scoping matters: the futures strategies run after <code>roll_guard</code> + <code>glitch_guard</code> + <code>holiday_guard</code> (per config); the ETF strategies run with <strong>no effective data filters</strong> because <code>roll_guard</code> and <code>glitch_guard</code> no-op on <code>AssetClass.ETF</code> (§5.2). Reproduction commands are in Appendix E.</p>
+<h3 id="71-headline-table">7.1 Headline table</h3>
+<p><strong>Table 7.1 — All strategies, reproduced on the current <code>data/crude/</code> cache (through 2026-12).</strong> These are the authoritative numbers for this paper; an earlier snapshot produced somewhat different figures, and the differences are discussed in Section 7.6.</p>
+<table>
+<thead>
+<tr>
+<th>Strategy (config)</th>
+<th style="text-align: right;">Trades</th>
+<th style="text-align: right;">Win rate</th>
+<th style="text-align: right;">Avg net</th>
+<th style="text-align: right;">Total net</th>
+<th style="text-align: right;">PF</th>
+<th style="text-align: right;">Sharpe</th>
+<th style="text-align: right;">t-stat</th>
+<th style="text-align: right;">Max DD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>etf_open_fade</code> 1h, gap&gt;60bps → 11:30 ET (<code>paper_etf.json</code>)</td>
+<td style="text-align: right;">46</td>
+<td style="text-align: right;">65.2%</td>
+<td style="text-align: right;">+12.2 bps</td>
+<td style="text-align: right;">+5.6%</td>
+<td style="text-align: right;">2.02</td>
+<td style="text-align: right;">1.33</td>
+<td style="text-align: right;">1.82</td>
+<td style="text-align: right;">−1.6%</td>
+</tr>
+<tr>
+<td><code>etf_open_fade</code> 1h, gap&gt;50bps → 11:30 ET</td>
+<td style="text-align: right;">63</td>
+<td style="text-align: right;">61.9%</td>
+<td style="text-align: right;">+10.0 bps</td>
+<td style="text-align: right;">+6.3%</td>
+<td style="text-align: right;">1.85</td>
+<td style="text-align: right;">1.11</td>
+<td style="text-align: right;">1.84</td>
+<td style="text-align: right;">−1.5%</td>
+</tr>
+<tr>
+<td><code>london_ny_drift</code> fade 03→09 ET drift @ 09→14 ET</td>
+<td style="text-align: right;">22</td>
+<td style="text-align: right;">72.7%</td>
+<td style="text-align: right;">+$0.225/bbl</td>
+<td style="text-align: right;">+$4.96</td>
+<td style="text-align: right;">4.47</td>
+<td style="text-align: right;">1.83</td>
+<td style="text-align: right;">2.51</td>
+<td style="text-align: right;">−$0.95</td>
+</tr>
+<tr>
+<td><code>london_open_fade</code> 03:00 ET shock → +2h</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">64.7%</td>
+<td style="text-align: right;">+$0.069/bbl</td>
+<td style="text-align: right;">+$1.18</td>
+<td style="text-align: right;">2.74</td>
+<td style="text-align: right;">1.11</td>
+<td style="text-align: right;">1.51</td>
+<td style="text-align: right;">−$0.27</td>
+</tr>
+<tr>
+<td><code>etf_daily_open_fade</code> 1d, gap&gt;60bps → close</td>
+<td style="text-align: right;">601</td>
+<td style="text-align: right;">51.6%</td>
+<td style="text-align: right;">+6.8 bps</td>
+<td style="text-align: right;">+41.1%</td>
+<td style="text-align: right;">1.21</td>
+<td style="text-align: right;">0.33</td>
+<td style="text-align: right;">1.34</td>
+<td style="text-align: right;">−38.2%</td>
+</tr>
+<tr>
+<td><code>etf_spread_revert</code> 60d z-score fade</td>
+<td style="text-align: right;">259</td>
+<td style="text-align: right;">50.6%</td>
+<td style="text-align: right;">+6.6 bps</td>
+<td style="text-align: right;">+17.1%</td>
+<td style="text-align: right;">1.27</td>
+<td style="text-align: right;">0.28</td>
+<td style="text-align: right;">1.12</td>
+<td style="text-align: right;">−9.3%</td>
+</tr>
+<tr>
+<td><code>ou_spread_revert</code> causal OU</td>
+<td style="text-align: right;">48</td>
+<td style="text-align: right;">29.2%</td>
+<td style="text-align: right;">−118 bps</td>
+<td style="text-align: right;">−56.7%</td>
+<td style="text-align: right;">0.23</td>
+<td style="text-align: right;">−0.50</td>
+<td style="text-align: right;">−1.98</td>
+<td style="text-align: right;">−55.5%</td>
+</tr>
+<tr>
+<td><code>futures_daily_spread_revert</code> <strong>unguarded</strong> (holiday only)</td>
+<td style="text-align: right;">695</td>
+<td style="text-align: right;">59.7%</td>
+<td style="text-align: right;">+$0.917/bbl</td>
+<td style="text-align: right;">+$637.6</td>
+<td style="text-align: right;">2.67</td>
+<td style="text-align: right;">1.75</td>
+<td style="text-align: right;"><strong>7.59</strong></td>
+<td style="text-align: right;">−$92.5</td>
+</tr>
+<tr>
+<td><code>futures_daily_spread_revert</code> <strong>filtered</strong> (roll+glitch+holiday on signal bars; holds still cross roll windows)</td>
+<td style="text-align: right;">403</td>
+<td style="text-align: right;">60.5%</td>
+<td style="text-align: right;">+$0.768/bbl</td>
+<td style="text-align: right;">+$309.4</td>
+<td style="text-align: right;">1.90</td>
+<td style="text-align: right;">1.04</td>
+<td style="text-align: right;">n/a †</td>
+<td style="text-align: right;">−$93.4</td>
+</tr>
+</tbody>
+</table>
+<p>Units: ETF strategies in bps of pair notional; futures strategies in $/bbl per spread unit (1 unit = 1 bbl each leg; a CL+BZ spread position at 1 contract/leg moves $1,000 per $1/bbl). The unguarded <code>futures_daily_spread_revert</code> row is shown <em>only</em> to demonstrate the roll-artifact effect quantified in Section 8 — it is not a tradable result. † The filtered row's t-stat is reported as n/a: its holds overlap heavily and 373/403 cross roll windows, so the nominal t (≈4.4) treats dependent, artifact-contaminated trades as independent and is not meaningful (Section 7.6). Even setting inference aside, the 30 roll-clean holds (PF 0.66, t = −0.64) are too few to distinguish "no edge" from the full-sample mean — they show no detectable edge, not proof of a negative one. Neither futures-daily row should be read as evidence of edge.</p>
+<h3 id="72-reading-the-numbers">7.2 Reading the numbers</h3>
+<p><strong>The 09:30 ET ETF fade is the most robust-looking result — with caveats.</strong> Two thresholds (50 and 60 bps) give consistent PF ~1.85–2.02, t ~1.82–1.84, positive total returns, and shallow drawdowns (−1.5%). Important precision on the PnL columns: the table's "Avg net" is <strong>net of the 6 bps cost</strong>, so gross expectancy is roughly <strong>16–18 bps</strong> per trade — about 2.7–3.0× the modeled cost, not the "1.5–2×" a careless reading of net-vs-cost would suggest. The 60 bps threshold is more selective (46 vs 63 trades) with higher per-trade net expectancy (+12.2 vs +10.0 bps); note the two samples are <strong>nested</strong> (the 50 bps set contains the 60 bps trades plus 17 marginal ones averaging only ~+4 bps net — (63×10.0 − 46×12.2)/17 ≈ +4.1 bps), so they are not independent confirmations. Win rates of ~62–65% at Sharpe ~1.1–1.3 is the classic signature of a small, frequent, cost-sensitive edge — and equally of a noise process with a mild positive tilt.</p>
+<p><strong>The London strategies are promising but thin.</strong> <code>london_ny_drift</code> (22 trades, t = 2.51) is the only row clearing the ~2.0 convention, but on the smallest sample — 18 of its 22 trades are from 2026 — and <code>london_open_fade</code> (17 trades, t = 1.51) is weaker still; one or two outlier trades swing either PF materially.</p>
+<p><strong>The daily variants are weaker, and the futures level result needs an asterisk.</strong> <code>etf_daily_open_fade</code> shows the danger of long holding periods: +41% cumulative sounds good until the −38.2% max drawdown reveals the equity curve is dominated by a few bad regimes (Sharpe 0.33, t = 1.34). <code>ou_spread_revert</code> is unambiguously negative (PF 0.23, t = −1.98). <code>etf_spread_revert</code> is barely positive (PF 1.27, t = 1.12). The filtered <code>futures_daily_spread_revert</code> is the cautionary case: PF 1.90 over 403 trades — nominally the flashiest row — yet 373/403 of its holds cross roll windows, its t-stat is not meaningful under that overlap (n/a in Table 7.1), and the 30 roll-clean holds show no detectable edge (PF 0.66, t = −0.64, underpowered). The apparent profit cannot be separated from the artifact with the data available (Section 7.6).</p>
+<h3 id="73-regime-clustering-the-2026-problem">7.3 Regime clustering — the 2026 problem</h3>
+<p>A crucial audit finding: <strong>53 of the 63 <code>etf_open_fade</code> triggers at the 50 bps threshold cluster in 2026</strong> (42 of 46 at the 60 bps threshold), a period of elevated crude volatility. The strategy's full-sample statistics are therefore substantially a statement about one regime. The framework exposes this via <code>wb-arb sweep</code> and yearly attribution, but the paper-level conclusion stands: the edge is regime-dependent, and position sizing should track the vol regime (<code>vol_regime</code> filter exists for exactly this reason).</p>
+<h3 id="74-controls">7.4 Controls</h3>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Result</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>london_ny_follow</code> (momentum mirror, identical 22 trades)</td>
+<td>mean −$0.305/bbl, PF ≈ 0.15, t ≈ −3.4</td>
+<td>Rules out a sign error; <strong>but carries no independent information — see below</strong></td>
+</tr>
+<tr>
+<td>Daily open gap on 1D bars (naive)</td>
+<td>t = +8.66, +$0.31/bbl</td>
+<td><strong>Artifact</strong> — vanishes (−$0.16 to −$0.20) at liquid hours</td>
+</tr>
+<tr>
+<td>24h rolling spread z-score fades at session opens</td>
+<td>PF 0.22–0.91</td>
+<td>Level reversion fails; spread trends</td>
+</tr>
+<tr>
+<td>First 5m/15m shock fades</td>
+<td>PF 0.93–1.00</td>
+<td>Too noisy after costs</td>
+</tr>
+<tr>
+<td>Hold USO/BNO to 16:00 ET</td>
+<td>edge decays +14.8 → +8.0 bps</td>
+<td>Reversion completes in first ~2h</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Caveats on the control.</strong> Three qualifications matter. (i) <em>The mirror is deterministic, not independent:</em> because <code>london_ny_follow</code> trades the identical 22 entries with <code>direction = +sign(drift)</code>, its per-trade net is <code>−(fade net) − 2·cost</code> exactly — its t = −3.4 is arithmetic, not corroboration, and its PF ≈ 0.15 is just the fade's PF reflected through the cost wedge. What it does establish is that the fade's sign is not a data/labeling artifact: had the drift sign been inverted in the pipeline, the "fade" would have been the loser. What it cannot do is distinguish genuine reversion from an untradeable-print artifact, because bid-ask bounce at the entry print penalizes <em>both</em> directions. A real placebo — shifted-day entries, randomized drift signs, or the lagged-entry test — is needed and is listed as future work. (ii) <em>Bid-ask bounce also makes the mirror lose:</em> microstructure noise at the entry print penalizes both directions symmetrically, so the control falsifies a sign/data error but cannot by itself prove tradeable edge. (iii) <em>Entry-print overlap:</em> both <code>london_ny_drift</code> and <code>etf_open_fade</code> compute their signal and their fill price from the <strong>same opening print</strong> (<code>S09</code>, <code>O</code>). Noise in that print enters the signal and the subsequent return with opposite signs, and thresholding on |signal| preferentially selects the noisiest prints — mechanically inducing a negative signal–return correlation even with no real edge. This is the same failure mode as Artifact 3 (the illiquid 18:00 open) at smaller scale. The decisive test — lag the entry by one bar or compare the 09:30 print against the 09:35 price on the ~60 days of 5-minute data — has not yet been run and is listed as future work.</p>
+<p>The naive-daily-open row in the table above remains the single most instructive artifact result: a t-stat of +8.66 would headline any uncritical backtest, yet matching the entry timestamp against 5-minute bars revealed it was bid-ask bounce at an untradeable price — the apparent edge flipped to −$0.16 to −$0.20/bbl at liquid hours. One scoping note: that intraday check can only use the ~2-year 5-minute history, so it is evidence about <em>recent</em> microstructure applied to a ~19-year daily backtest — suggestive, not airtight.</p>
+<h3 id="75-what-the-numbers-imply-economically">7.5 What the numbers imply economically</h3>
+<p>Per-trade net expectancy of ~10–12 bps on the ETF fade over a ~2.9-year hourly sample implies ~16–22 triggers/year <em>on average</em> — but the yearly breakdown (Section 7.6) shows this is misleading: essentially all triggers cluster in 2025–2026 (~40–50/year in 2026, ~1–4/year before), so the realistic description is "rare outside volatile regimes." All of this is <em>if</em> the per-trade edge survives realistic fills, which Section 13 argues is unproven. Futures versions show higher per-trade $ expectancy but fewer trades and wider cost uncertainty (at a $0.10/bbl stress cost, <code>london_ny_drift</code> nets ≈ $0.17/trade, t ≈ 1.8, and <code>london_open_fade</code> ≈ $0.009, t ≈ 0.2 — the latter effectively zero). The strategy family is best understood as a <strong>candidate liquidity-provision trade</strong>: it would earn the spread between stale overnight relative pricing and the post-open equilibrium <em>if</em> entries are fillable near the signal print — a hypothesis the entry-lag test must confirm.</p>
+<hr />
+<h3 id="76-reproduction-snapshot-drift-and-caveats-on-the-headline-numbers">7.6 Reproduction, snapshot drift, and caveats on the headline numbers</h3>
+<p>Table 7.1 is the reproduced output of the commands in Appendix E on the current <code>data/crude/</code> cache (through 2026-12-01). An earlier revision of this paper quoted a previous snapshot; the differences are small for most strategies but material for <code>london_ny_drift</code> (44 → 22 trades) and worth documenting because they reveal how fragile small-sample results are.</p>
+<p><strong>Config check on <code>london_ny_drift</code>.</strong> The reproduced row was generated under <code>configs/live_futures.json</code>, while Appendix E's command uses <code>configs/default.json</code>. We verified the two are <em>equivalent for this strategy</em>: both resolve to <code>drift_thresh = 0.25</code>, hours 3/9/14, and the same <code>roll_guard</code> + <code>glitch_guard</code> + <code>holiday_guard</code> filter set (<code>default.json</code>'s <code>run.params</code> contains only <code>etf_open_fade</code> keys, which <code>london_ny_drift</code> ignores). Running the strategy under both configs on the current cache produces byte-identical trade lists (22 trades, t = 2.51).</p>
+<p>The earlier 44-trade figure is <strong>not</strong> explained by configuration, filters, or volume minimums — we tested each on the current cache (all give the identical 22 trades), and <code>london_open_fade</code> on the same hourly data and guards produced an identical 17-trade list across snapshots, which rules out a sliding data window or changed session drops. The count is highly sensitive to <code>drift_thresh</code> on the current cache:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;"><code>drift_thresh</code></th>
+<th style="text-align: right;">trades</th>
+<th style="text-align: right;">win rate</th>
+<th style="text-align: right;">avg net ($/bbl)</th>
+<th style="text-align: right;">PF</th>
+<th style="text-align: right;">t</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">0.15</td>
+<td style="text-align: right;">52</td>
+<td style="text-align: right;">51.9%</td>
+<td style="text-align: right;">+0.059</td>
+<td style="text-align: right;">1.49</td>
+<td style="text-align: right;">1.05</td>
+</tr>
+<tr>
+<td style="text-align: right;">0.17</td>
+<td style="text-align: right;">46</td>
+<td style="text-align: right;">54.3%</td>
+<td style="text-align: right;">+0.062</td>
+<td style="text-align: right;">1.56</td>
+<td style="text-align: right;">1.09</td>
+</tr>
+<tr>
+<td style="text-align: right;">0.19</td>
+<td style="text-align: right;">40</td>
+<td style="text-align: right;">55.0%</td>
+<td style="text-align: right;">+0.079</td>
+<td style="text-align: right;">1.69</td>
+<td style="text-align: right;">1.21</td>
+</tr>
+<tr>
+<td style="text-align: right;"><strong>0.25</strong></td>
+<td style="text-align: right;"><strong>22</strong></td>
+<td style="text-align: right;"><strong>72.7%</strong></td>
+<td style="text-align: right;"><strong>+0.225</strong></td>
+<td style="text-align: right;"><strong>4.47</strong></td>
+<td style="text-align: right;"><strong>2.51</strong></td>
+</tr>
+</tbody>
+</table>
+<p>The reported t = 2.51 sits at the top of this sweep-selected grid — the threshold was chosen ex post, and these four grid points should be counted as additional trials in the multiple-testing discussion below. The earlier 44-trade numbers are <strong>not reproducible</strong> on the current cache under any tested configuration and are retracted; without the old snapshot or trade list we cannot determine which code state or data produced them.</p>
+<p><strong>Multiple-testing context for t = 2.51.</strong> On 21 degrees of freedom, t = 2.51 corresponds to a one-sided p ≈ 0.010 (two-sided ≈ 0.021). But this is the maximum of at least ~8–10 strategy variants (more counting sweep grid points) selected ex post: the probability that pure noise produces a best-of that family at least this extreme is roughly <strong>10–20%</strong>. t = 2.51 should therefore be read as "interesting," not "significant."</p>
+<p><strong>Snapshot instability in <code>etf_open_fade</code>.</strong> The 60 bps variant printed 47 trades on the earliest snapshot and 46 on the current one. We diffed the preserved December 2 trade log (<code>outputs/etf_trades.csv</code>) against a fresh run: all 46 trades are identical in entry date and PnL, so the set has been stable since at least December 2 — the lost trade dates to the earlier snapshot transition. All trade lists quoted in this paper are now archived under <code>paper/results/</code> together with <code>MANIFEST.txt</code> (SHA-256 hashes of every input CSV and the git revision), so future snapshot diffs are exact rather than inferential.</p>
+<p><strong>A fourth artifact found while auditing this row: <code>glitch_guard</code> was miscalibrated on daily bars.</strong> Its $0.45/bbl threshold is per-<em>hour</em> (Section 4.3), but on 1d bars <code>d_spread</code> is a full-day move — so the guard was deleting genuine macro sessions. In mid-2011, during the Brent–WTI spread blowout (daily spread moves of $0.5–2.3/bbl), it removed ~70% of all sessions, stretching "10-bar" holds to 164 calendar days. We fixed the filter to scale thresholds by median bar spacing (a linear-in-time approximation — adequate here because the artifact was documented on intraday bars and daily <code>d_spread</code> moves are an order of magnitude larger); on daily bars it now rejects essentially nothing (<code>glitch_day_bars: 0</code>), which is correct — the ping-pong artifact was documented on 5m/1h bars only. The corrected filtered run produces <strong>403 trades, PF 1.90</strong> — more trades and a higher nominal t than before, which is exactly why the next check matters.</p>
+<p><strong>Overlapping holds <em>and</em> roll-crossing in <code>futures_daily_spread_revert</code>.</strong> Two caveats remain. First, the strategy emits a trade on <em>every</em> bar whose prior close has |z| &gt; 1.75 with a fixed hold and no position check, so consecutive signals produce heavily overlapping positions; we therefore report the t-stat as n/a rather than the nominal ≈4.4, which treats these dependent trades as independent. We also added a <code>max_hold_calendar_days = 21</code> cap, since a hold counted in filtered bars is not a time-stop (post-fix holds now span ≤21 calendar days, median ~20). Second — and decisive for interpretation — <strong>373 of 403 holds still cross at least one roll window</strong>: <code>roll_guard</code> deletes roll-window <em>bars</em>, but the filtered spread series still stitches across the gap, so the $3–14/bbl contract-jump sits inside nearly every trade's entry→exit PnL. The 30 holds that do <em>not</em> cross a roll window earn mean −$0.29/bbl, PF 0.66, t = −0.64 — but with n = 30 (rough 95% CI on the mean ≈ −$1.18 to +$0.60) this is consistent with both zero and the full-sample +$0.77 mean, and roll-free holds are selected by calendar position, confounding roll exposure with time of month. The honest statement is that the roll-clean subset <strong>shows no detectable edge and is underpowered</strong> — not that it proves the profit is "the artifact." The decisive test is to back-adjust the spread across roll boundaries (or build it from explicit contract months) and decompose crossing trades' PnL into the jump across the deleted window; until then this row is kept in Table 7.1 as a demonstration that signal-bar filtering is insufficient for multi-day holds, not as evidence of edge. The strategy flags <code>spans_roll_window</code> per trade in its metadata.</p>
+<p><strong>Yearly attribution — the clustering is now fully visible:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Strategy</th>
+<th style="text-align: right;">Pre-2026 trades</th>
+<th style="text-align: right;">2026 trades</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>etf_open_fade</code> 60bps</td>
+<td style="text-align: right;">4 (all 2025, +0.5% total)</td>
+<td style="text-align: right;">42 (+5.1%)</td>
+</tr>
+<tr>
+<td><code>etf_open_fade</code> 50bps</td>
+<td style="text-align: right;">10 (2024–25, +1.1%)</td>
+<td style="text-align: right;">53 (+5.2%)</td>
+</tr>
+<tr>
+<td><code>london_ny_drift</code></td>
+<td style="text-align: right;">4 (2024–25, +$0.47)</td>
+<td style="text-align: right;">18 (+$4.49)</td>
+</tr>
+<tr>
+<td><code>london_open_fade</code></td>
+<td style="text-align: right;">1 (2025, −$0.01)</td>
+<td style="text-align: right;">16 (+$1.19)</td>
+</tr>
+<tr>
+<td><code>etf_daily_open_fade</code></td>
+<td style="text-align: right;">~540 across 2010–2025</td>
+<td style="text-align: right;">44</td>
+</tr>
+<tr>
+<td><code>futures_daily_spread_revert</code> (filtered)</td>
+<td style="text-align: right;">367 across 2008–2025 (+$191.1)</td>
+<td style="text-align: right;">36 (+$118.3)</td>
+</tr>
+</tbody>
+</table>
+<p>Three results demand comment:</p>
+<ol>
+<li><strong>The hourly strategies are essentially a 2025–2026 phenomenon.</strong> For <code>etf_open_fade</code> 60bps, only 4 trades occurred before 2026 (all in 2025, total +0.5%), versus 42 in 2026 (+5.1%). For <code>london_ny_drift</code>, 4 pre-2026 trades earned +$0.47 versus +$4.49 in 2026. The "edge" is overwhelmingly a single-regime observation; the pre-2026 evidence is a handful of trades that neither confirm nor deny it.</li>
+<li><strong><code>futures_daily_spread_revert</code> is the audit's best demonstration.</strong> With only <code>holiday_guard</code> (no roll/glitch guards), it reports PF 2.67, <strong>t = 7.59</strong> over 695 trades — a spectacular result produced substantially by roll-window spread stitches. Adding <code>roll_guard</code>+<code>glitch_guard</code> leaves 403 trades, PF 1.90 — but as shown above, 373 of those holds still cross roll windows in calendar time and the 30 roll-clean holds are too few to establish anything (PF 0.66, t = −0.64, underpowered). Both rows are artifacts or unresolvable: the first because signal bars sit inside stitch jumps, the second because the jumps sit inside the holds. The honest bottom line for level reversion is unchanged: weak, slow, regime-exposed, and unguarded versions are dominated by artifacts.</li>
+<li><strong><code>ou_spread_revert</code> is unambiguously negative</strong> (PF 0.23, t = −1.98, avg −118 bps/trade): the OU gate did not rescue the daily ETF level trade. An earlier draft of this table showed −11.8 bps, which was a unit error — the correct per-trade average is ≈ −1.18% (−118 bps), consistent with the −56.7% total over 48 trades.</li>
+</ol>
+<hr />
+<h2 id="8-negative-results-what-does-not-work-and-why-that-is-informative">8. Negative results: what does not work, and why that is informative</h2>
+<p>The study's failures are as instructive as its successes. Each was investigated rather than discarded, and each teaches a transferable lesson.</p>
+<h3 id="81-fading-the-spread-level-is-weak-and-regime-dependent-not-uniformly-dead">8.1 Fading the spread <em>level</em> is weak and regime-dependent — not uniformly dead</h3>
+<p>Rolling z-score fades of the spread level mostly lose money or barely survive costs: the 24h rolling z-score at session opens produced PF 0.22–0.91, <code>ou_spread_revert</code> on the ETF pair is now clearly negative (PF 0.23, t = −1.98, Section 7.6), and <code>etf_spread_revert</code> is barely positive (PF 1.27, t = 1.12). The reason is structural: the Brent–WTI spread is <strong>not stationary</strong> — its equilibrium is set by pipeline capacity, export economics, sanctions regimes, and freight premia, so a level z-score conflates "temporarily dislocated" with "structurally repriced."</p>
+<p>One nuance the reproduction surfaced (Section 7.6): even after fixing a <code>glitch_guard</code> miscalibration on daily bars and adding a calendar-time hold cap, the roll/glitch-<em>filtered</em> daily futures level strategy (<code>futures_daily_spread_revert</code>) still prints PF 1.90 over 403 trades — though its holds overlap, ~93% cross roll windows, its t-stat is not meaningful (n/a), and the small roll-clean subset shows no detectable edge. So the correct claim is narrower than "level reversion fails": <strong>level reversion is weak, slow, and regime-exposed compared with the session-window trades, and unguarded versions are dominated by roll artifacts.</strong></p>
+<p>This is the same lesson the companion state-space research (Section 14) formalizes: one must separate the <em>transient</em> component from the <em>moving equilibrium</em> before mean-reverting anything. The session-window strategies survive precisely because they trade <em>changes</em> (<code>d_spread</code>, <code>drift</code>, <code>gap</code>) over hours, not <em>levels</em> over months.</p>
+<h3 id="82-sub-hourly-fades-are-noise-after-costs">8.2 Sub-hourly fades are noise after costs</h3>
+<p>First-5-minute and first-15-minute shock fades produce PF 0.93–1.00 — statistically indistinguishable from zero after the 6–40 bps cost hurdle. At those horizons, the spread's bid-ask bounce and the legs' asynchronous quote updates dominate any genuine reversion. The edge requires either (a) the auction's information asymmetry resolution (09:30 ET, where the <em>relative</em> gap is the signal) or (b) a multi-hour session drift (03:00→09:00→14:00), not raw tick-level dislocations.</p>
+<h3 id="83-holding-to-the-close-destroys-the-edge">8.3 Holding to the close destroys the edge</h3>
+<p>For <code>etf_open_fade</code>, the 09:30 gap reversion is essentially complete within two hours: gross edge at gap&gt;50bps is <strong>+14.8 bps by 11:30 ET</strong> but decays to <strong>+8.0 bps by the 16:00 close</strong>. Holding USO/BNO to the equity close gives back over 40% of the edge to afternoon macro noise (EIA prints at 10:30 already passed, but equity-driven risk flows continue). This decay curve is the empirical justification for the hard 11:30 ET exit — exits are not arbitrary; they are where the measured edge ends.</p>
+<h3 id="84-the-daily-open-artifact-revisited">8.4 The daily-open artifact (revisited)</h3>
+<p>Section 4.4 documented the illiquid 18:00 ET open producing a fake t = +8.66. The deeper lesson: <strong>entry timestamp realism is a first-order backtest input</strong>, not a detail. On continuous futures data, "the daily open" is not a price anyone can trade; on ETF data, the 09:30 auction is real but its fill assumptions need scrutiny. Any backtest that cannot state <em>exactly when and at what price</em> the position was entered is not a backtest — it is a hypothesis.</p>
+<hr />
+<h2 id="9-statistical-interpretation-significance-sample-size-and-multiple-testing">9. Statistical interpretation: significance, sample size, and multiple testing</h2>
+<h3 id="91-the-t-statistics-are-suggestive-not-conclusive">9.1 The t-statistics are suggestive, not conclusive</h3>
+<p>On the reproduced numbers (Table 7.1, Section 7.6), t-stats are 1.12–1.34 for the daily ETF variants (−1.98 for <code>ou_spread_revert</code>), 1.82–1.84 for the hourly ETF fades, 2.51 for <code>london_ny_drift</code> (22 trades — the only hourly strategy clearing the ~2.0 convention, on the smallest futures sample), 1.51 for <code>london_open_fade</code>, and the filtered daily futures strategy (whose t-stat is not meaningful under overlapping, roll-crossing holds — reported as n/a, Section 7.6). Under a classical normal approximation, |t| ≈ 1.65 is the 10% two-sided threshold and 1.96 the 5% threshold. Even granting <code>london_ny_drift</code>'s t = 2.51 at face value, it rests on 22 trades of which 18 are from a single year — the effective independent evidence is far thinner than the t-stat suggests — and as Section 7.6 shows, a best-of-~10-variants noise maximum reaches |t| ≈ 2.5 roughly 10–20% of the time by chance alone. This is the honest statistical state of the evidence, and it should be stated plainly. A 95% confidence interval on the 60 bps ETF mean (≈ +12 bps net, s.e. ≈ 6.7 bps) spans roughly −1 to +25 bps — the data cannot exclude zero.</p>
+<p>Four further qualifications:</p>
+<ol>
+<li><strong>The reported Sharpe is not independent evidence.</strong> With per-trade metrics, <code>Sharpe = t / sqrt(years)</code> identically — the headline Sharpes (~1.1–1.8 for the session strategies) are just the t-stats restated, not corroboration. The annualization span is the <em>first-to-last-trade</em> window (e.g., ~1.9 years for <code>london_open_fade</code>'s 17 trades), not the ~2.4-year data window. Note that <code>london_open_fade</code>'s Sharpe printed 0.97 on the earlier snapshot and 1.11 now <em>with an identical trade list</em> — which is impossible under a fixed metric, so the earlier figure must have come from a different code state or trade set; the discrepancy is itself evidence that snapshot-level numbers should not be compared across revisions. Quote t-stats and archived trade lists (<code>paper/results/</code>), not bare Sharpes, for this reason.</li>
+<li><strong>The threshold "agreement" is not independent.</strong> The 50 and 60 bps samples are nested; the 17 extra trades average only ~+4 bps net. What agrees across specifications is the <em>sign</em>, not two separate confirmations.</li>
+<li><strong>The controls are suggestive, not decisive.</strong> The <code>london_ny_follow</code> mirror's t = −3.4 is significant against "no directional effect," but it runs on the identical trades as the fade — its magnitude is arithmetic (<code>−(fade net) − 2·cost</code>), not independent confirmation (Section 7.4).</li>
+<li><strong>The sign is economically motivated.</strong> Unlike a purely data-mined anomaly, the fade direction follows from a stated microstructure mechanism, which lowers — but does not eliminate — the multiple-testing prior.</li>
+</ol>
+<h3 id="92-sample-sizes-and-the-clustering-problem">9.2 Sample sizes and the clustering problem</h3>
+<p>Hourly-session trade counts of 17–63 are small, and the hourly samples span only ~2.4–2.9 years. Worse, the ETF trades cluster in time (53/63 in 2026 at the 50 bps threshold), so the <em>effective</em> independent sample is smaller than the count suggests — clustered trades share regime shocks. Implied frequency is ~16–22 triggers/year <em>on average</em> — but per Section 7.6's yearly breakdown this is entirely a 2025–2026 phenomenon (~40–50/year in 2026 vs ~1–4/year earlier). The daily variants' 259–601 trades (and the filtered futures strategy's 403 overlapping, roll-crossing "trades") are the only long-history evidence, and they show the weakest risk-adjusted results (t = 1.12–1.34 for the ETF dailies; the futures daily t is n/a because its overlapping, roll-crossing holds make inference meaningless — its roll-clean subset shows no detectable edge).</p>
+<p>The honest summary: the evidence is <strong>consistent with</strong> a small positive cross-session effect but does not establish one at conventional significance, and no true out-of-sample test has been run. The right posture is exploratory: treat every reported figure as in-sample, forward-validate via <code>wb-arb paper</code> before any capital conclusion.</p>
+<h3 id="93-per-trade-sharpe-vs-portfolio-sharpe">9.3 Per-trade Sharpe vs. portfolio Sharpe</h3>
+<p>The reported Sharpe ratios are <strong>per-trade</strong>, annualized by observed trade frequency over the first-to-last-trade span — not daily-marked portfolio Sharpes — and as noted in Section 9.1 they are algebraically <code>t/√years</code>, i.e., the same information as the t-statistic, not independent confirmation. A strategy triggering 63 times over a ~2.9-year hourly window has <code>trades_per_year ≈ 22</code>, concentrated in volatile stretches (and <code>london_open_fade</code>'s 17 trades span only ~1.9 years, so its Sharpe is annualized over that shorter window). For portfolio construction, one must additionally model the correlation of the ETF fade with equity beta (USO/BNO have equity-like session exposure at the 09:30 open) and with crude outright direction — the <em>spread</em> position is market-neutral to first order but not to crash/gap risk in one leg.</p>
+<hr />
+<h2 id="10-regime-dependence-and-the-2026-clustering-problem">10. Regime dependence and the 2026 clustering problem</h2>
+<h3 id="101-what-the-clustering-means">10.1 What the clustering means</h3>
+<p>The 1h <code>etf_open_fade</code> results are dominated by 2026. Two interpretations compete:</p>
+<ul>
+<li><strong>Bullish:</strong> high crude volatility is exactly when opening gaps are large enough to exceed the 50–60 bps threshold; the strategy is <em>designed</em> to be selective, so clustering in volatile regimes is the mechanism working, not a flaw.</li>
+<li><strong>Bearish:</strong> the full-sample statistics may not generalize to quiet regimes where few triggers fire, and the "edge" could partly reflect 2026-specific microstructure (e.g., elevated retail ETF flow).</li>
+</ul>
+<p>The framework's answer is to expose, not hide, this: <code>yearly_breakdown</code> in every summary shows per-year trade counts and PnL, and <code>vol_regime</code> filtering lets a deployment gate trades on realized spread volatility. A live deployment would sensibly size by <code>d_spread</code> trailing volatility rather than trade fixed size.</p>
+<h3 id="102-volatility-regime-as-a-feature">10.2 Volatility regime as a feature</h3>
+<p><code>vol_regime</code> (20-bar <code>d_spread</code> std ≥ $0.03) exists precisely because the strategies need <em>some</em> dislocation to fade. In dead regimes the thresholds simply don't trigger — which is the desired behavior. The clustering is therefore partly mechanical: the threshold-crossing count is proportional to vol.</p>
+<h3 id="103-structural-breaks">10.3 Structural breaks</h3>
+<p>The deepest regime risk is a permanent shift in the Brent–WTI equilibrium (a new sanctions regime, a pipeline expansion, an export-policy change). Session-window fades are <em>locally</em> insulated — they trade changes over hours, so a level shift doesn't directly create a signal — but a regime shift can change the <em>dynamics</em> of the session reversion itself (e.g., if the two legs decouple). The 180-day level strategies are far more exposed; their poor showing partly reflects exactly this.</p>
+<hr />
+<h2 id="11-execution-architecture-from-signal-to-order">11. Execution architecture: from signal to order</h2>
+<h3 id="111-plugin-architecture">11.1 Plugin architecture</h3>
+<p>The framework (<code>src/wb_arb/</code>) is organized as a registry of plugins:</p>
+<pre><code>wb_arbs/
+  cli.py               # `wb-arb` typer CLI
+  config.py            # pydantic AppConfig (JSON-loadable)
+  models.py            # Signal, OrderIntent, TradeRecord, metrics
+  engine/
+    backtester.py      # run_backtest(): data -&gt; filters -&gt; strategy -&gt; metrics
+    runner.py          # evaluate_latest_signal() / evaluate_and_execute()
+    metrics.py         # Sharpe/Sortino/PF/drawdown/yearly attribution
+    sweep.py           # run_sweep(): param grid search
+  plugins/
+    base.py            # DataProvider / Strategy / RiskFilter / Execution ABCs
+    data/              # csv, yfinance, ibkr providers
+    strategies/        # the 8 strategies of Section 6
+    filters/           # roll_guard, glitch_guard, holiday_guard, vol_regime
+    execution/         # paper_sim (JSONL ledger), ibkr (dry-run + live skeleton)
+configs/               # default.json, paper_etf.json, live_futures.json, futures_daily_spread_revert.json
+tests/                 # pytest suite + CI (.github/workflows/tests.yml)
+</code></pre>
+<p>Everything registers through <code>wb_arb.plugins.registry</code>; built-ins self-register on import; users extend via <code>extra_plugins</code> paths or the <code>wb_arb.plugins</code> entry-point group. This is deliberate: the same registry serves research (<code>wb-arb backtest</code>), live signal generation (<code>wb-arb signal</code>), paper dispatch (<code>wb-arb paper</code>), and order routing (<code>ibkr</code> executor).</p>
+<h3 id="112-execution-parity">11.2 Execution parity</h3>
+<p>The IBKR executor (<code>ibkr_executor.py</code>, built on <code>ib_async</code>) consumes <code>Signal</code>/<code>OrderIntent</code> objects produced by the <em>same</em> <code>latest_signal()</code> code path used in research. <code>ibkr.dry_run</code> defaults to <code>true</code>: it builds and prints the exact orders without connecting to TWS/Gateway. Live orders require <code>dry_run: false</code>, a running TWS/Gateway (port 7497 paper / 7496 live / 4002 gateway paper), and <code>ib_async</code> installed. <code>flatten</code> requires <code>--live</code> or <code>dry_run: false</code> <strong>plus</strong> a <code>--yes</code> confirmation — a deliberate two-key safety on the destructive path.</p>
+<p>For futures, <code>IBKRConfig</code> specifies <code>min_dte_days = 7</code> (never trade the front contract inside its expiry week) and explicit front-month symbols (e.g., CLZ6 vs BZZ6) rather than continuous tickers — the paper's verdict explicitly warns that live futures execution must use real contract months.</p>
+<h3 id="113-paper-simulation">11.3 Paper simulation</h3>
+<p><code>paper_sim</code> writes every dispatched intent to a JSONL ledger — the bridge between "signal generated" and "fill assumed." It is the recommended intermediate step before any live capital: run <code>wb-arb paper -c configs/paper_etf.json</code> daily and compare ledger fills against the backtest's assumed fills. Divergence here is the earliest warning of execution-cost underestimation.</p>
+<h3 id="114-why-parity-matters-for-this-strategy-family">11.4 Why parity matters for this strategy family</h3>
+<p>Session-window fades are <em>precisely</em> the strategies most vulnerable to execution divergence: the edge lives in the first minutes of a session, fills at the open are uncertain, and the two legs must be executed nearly simultaneously (leg risk). If research assumes mid-price fills at bar open but live fills are 5–10 bps worse on the Brent leg, a +9 bps edge becomes negative. Parity-by-construction doesn't solve slippage, but it guarantees the <em>signal</em> isn't the problem — any live/backtest gap is then attributable to execution, which is measurable and fixable.</p>
+<hr />
+<h2 id="12-risk-management">12. Risk management</h2>
+<h3 id="121-configured-limits">12.1 Configured limits</h3>
+<p><code>RiskConfig</code> ships with:</p>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Value</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>max_daily_trades</code></td>
+<td>1</td>
+<td>One spread position per day max</td>
+</tr>
+<tr>
+<td><code>max_notional_usd</code></td>
+<td>$25,000</td>
+<td>Cap gross exposure</td>
+</tr>
+<tr>
+<td><code>daily_loss_limit_usd</code></td>
+<td>$1,000</td>
+<td>Stop after daily loss</td>
+</tr>
+<tr>
+<td><code>min_wti_volume</code> / <code>min_brent_volume</code></td>
+<td>100 / 50</td>
+<td>Skip illiquid bars</td>
+</tr>
+<tr>
+<td><code>max_hourly_spread_jump</code> / <code>max_hourly_div_ret</code></td>
+<td>$0.45 / 80bps</td>
+<td>Glitch guard (Section 4.3)</td>
+</tr>
+<tr>
+<td>roll windows</td>
+<td>CL 18–24, BZ 28–3</td>
+<td>Roll guard (Section 4.2)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="122-structural-risks-specific-to-this-strategy">12.2 Structural risks specific to this strategy</h3>
+<ul>
+<li><strong>Leg risk.</strong> A spread is two positions; if one leg fills and the other doesn't (or fills at a stale price), the trader holds outright crude directional risk. At the 09:30 open both ETFs are liquid, mitigating this; on futures, simultaneous leg execution via spread orders or synchronized limits is required.</li>
+<li><strong>Gap risk.</strong> The strategies hold for 2–5 hours intraday; an overnight macro shock (OPEC announcement, invasion headline) can gap the spread through any stop. The daily variants hold overnight and carry this fully.</li>
+<li><strong>Correlation breakdown.</strong> In a true crude crisis (2020 negative WTI, sanctions shock), Brent and WTI can decouple violently — the "spread" becomes two separate risk assets.</li>
+<li><strong>Cost asymmetry.</strong> The Brent leg is ~7–8× thinner (Section 4.5); modeled $0.04/bbl round-trip may be optimistic for size. Stress the cost assumption to $0.08–0.10 before sizing.</li>
+<li><strong>Regime dependence.</strong> Section 10: the edge concentrates in high-vol regimes; a quiet 2027 could produce near-zero triggers (opportunity cost, not loss) or a vol spike could produce clustered correlated losses.</li>
+</ul>
+<h3 id="123-sizing-guidance-implied-by-the-results">12.3 Sizing guidance implied by the results</h3>
+<p>Given gross expectancy of ~16–18 bps (ETF) against the 6 bps modeled cost, the gross-to-cost ratio is ~2.7–3.0× — healthier than it first appears, <strong>but</strong> the relevant stress is on gross, not the ratio: at a realistic 15 bps round-trip cost for four executions including BNO at the open auction, net expectancy shrinks to ~1–3 bps, i.e., approximately breakeven. For futures, a $0.10/bbl stress cost leaves <code>london_ny_drift</code> at ≈ $0.17/trade (t ≈ 1.8) and <code>london_open_fade</code> at ≈ $0.009 (t ≈ 0.2). The edge margin over <em>realistic</em> costs is thin enough that cost realism, not signal quality, is the binding uncertainty.</p>
+<hr />
+<h2 id="13-limitations-and-threats-to-validity">13. Limitations and threats to validity</h2>
+<p>This section is deliberately blunt, because the paper's credibility rests on it.</p>
+<ol>
+<li><strong>Modeled costs, not measured slippage.</strong> All figures use flat modeled costs (6 bps ETF, $0.04/bbl futures). At a 15 bps ETF / $0.10-per-bbl futures stress, net expectancy approaches zero (Section 12.3). Real fills at the 09:30 open — including BNO at the equity auction — will differ; this is the binding uncertainty.</li>
+<li><strong>Short effective samples.</strong> Hourly futures history is ~2.4 years (WTI_1h begins 2024-07); ETF hourly ~2.9 years (USO/BNO_1h begin 2024-01); hourly trade counts 17–63 with heavy time-clustering. <code>london_ny_drift</code> (t = 2.51) is the only row that nominally clears |t| &gt; 2, but it rests on a sample whose effective independence is far below the nominal count; the best t-stats remain within the range expected from selecting the maximum of at least ~8–10 noise variants (plus the <code>drift_thresh</code> grid points, §7.6).</li>
+<li><strong>Vendor data risk.</strong> Results reproduce on Yahoo's <code>CL=F</code>/<code>BZ=F</code>/<code>USO</code>/<code>BNO</code>. The <code>BZ=F</code> glitch artifact is vendor-specific — other feeds may have different artifacts requiring different guards. The feed is also unversioned: earlier revisions of this paper quoted materially different trade counts for the same strategies (§7.6), and without archived snapshots we cannot determine whether that reflects vendor restatement, code changes, or both. Any backtest on this feed is therefore only as stable as the vendor's last update. (A note carried over from the internal docs claims desk runs on licensed tick data show the same signs; that claim is <em>not</em> substantiated within this paper and is listed as future work in Section 15 — treat it as an assertion to verify, not evidence.)</li>
+<li><strong>Parameter sensitivity / selection.</strong> Thresholds (50/60 bps, $0.25 drift, $0.12–0.45 shock, z = 2.0) were selected via sweep on the full sample and the best-reported variants chosen ex post. They were not tuned on a held-out window, and no multiple-testing deflation (e.g., White's reality check, SPA) has been applied. True out-of-sample validation requires forward paper trading (<code>wb-arb paper</code>) accumulating live signals.</li>
+<li><strong>Non-causal session-level filtering (futures).</strong> <code>glitch_guard</code> drops an entire session based on any bar in that session — including bars <em>after</em> the entry. For intraday futures strategies this selectively removes sessions with large in-hold moves and can flatter results. A causal variant (predicate evaluated only on bars up to entry, or per-bar drops) has not been tested. The ETF strategies are unaffected only because the guard no-ops for <code>AssetClass.ETF</code>.</li>
+<li><strong>Signal defined on the entry print.</strong> <code>etf_open_fade</code> and <code>london_ny_drift</code> compute the signal and assume the fill at the <em>same</em> opening price (<code>O</code>, <code>S09</code>). Print noise therefore enters signal and return with opposite signs, and thresholding selects noisy prints — a mechanism that can mimic reversion without any tradeable edge (Section 7.4(iii)). The lagged-entry test is the decisive check and is pending.</li>
+<li><strong>Event contamination.</strong> The 09:30–11:30 ET ETF hold spans the 10:30 ET EIA Weekly Petroleum Status print every Wednesday — the single largest scheduled crude-specific volatility event. Results are not reported with Wednesdays excluded; a robustness split is needed.</li>
+<li><strong>No independent placebo control.</strong> The <code>london_ny_follow</code> mirror now runs on the identical 22-trade set (PF ≈ 0.15, mean −$0.305/bbl, t ≈ −3.4), which correctly rules out a sign/data-labeling artifact — but a same-trades mirror is deterministic (<code>mirror net = −fade net − 2·cost</code>), so it provides zero independent evidence about whether the edge is real. A placebo on <em>different</em> trades — shifted days, randomized signs, or lagged entries — has not been run.</li>
+<li><strong>Survivorship/selection.</strong> USO and BNO are the surviving, liquid ETF wrappers; the futures universes are the two most-traded crude benchmarks — no survivorship issue, but also no claim of universality beyond crude.</li>
+<li><strong>The daily-open lesson generalizes as a warning.</strong> Any result in this paper that cannot be tied to a specific, liquid, timestamped entry should be re-audited the way Section 4.4 was.</li>
+</ol>
+<hr />
+<h2 id="14-related-work-in-practice-the-two-factor-state-space-extension">14. Related work in practice: the two-factor state-space extension</h2>
+<p>A companion research effort in the same workspace (documented separately in <code>paper/research_paper.md</code>, on its own 15-minute dataset — <em>not</em> the data inventory of Table 4.1) addresses the deepest limitation identified here — that spread <em>levels</em> are non-stationary — by decomposing the spread into a fast mean-reverting shock and a slow moving equilibrium:</p>
+<pre><code>S_t = ξ_t + χ_t
+</code></pre>
+<p>where <code>χ_t</code> is a fast OU shock (multi-day half-life) and <code>ξ_t</code> a slow OU equilibrium (multi-month half-life), estimated by constrained MLE and tracked causally via Kalman filter, with ADX-based momentum-exhaustion entry gates. On a 2021–2024 WTI/Brent 15-minute test it raised gross Sharpe from 0.89 to 1.24 versus a single-factor OU baseline.</p>
+<p>The connection to <em>this</em> paper is direct: the session-window fades in Section 6 are the <strong>practical, low-frequency expression</strong> of the same insight — trade the transient (<code>d_spread</code>, <code>gap</code>, <code>drift</code>), not the level. The state-space model is the principled generalization; the session strategies are its deployable special case on the instruments (ETFs, front-month futures) actually available. Both share the framework's parity discipline: identical signal code for research and execution.</p>
+<hr />
+<h2 id="15-future-work">15. Future work</h2>
+<p>The following tests are ordered by how decisively they would change the conclusions:</p>
+<ol start="0">
+<li><strong>Entry-lag / print-realism test (highest priority).</strong> Re-run <code>etf_open_fade</code> and <code>london_ny_drift</code> with entry delayed one bar (or priced at the 09:35 ET / second-bar price using the ~60 days of 5-minute data). If the edge collapses, the signal was measuring open-print noise (Section 7.4(iii), §13.6).</li>
+<li><strong>Causal glitch filter.</strong> Re-run futures strategies with <code>glitch_guard</code> evaluated only on bars up to entry, or per-bar drops instead of session drops (§13.5).</li>
+<li><strong>Placebo control.</strong> The <code>london_ny_follow</code> mirror is now run on the identical trade set, but a same-trades mirror is deterministic and provides no independent evidence (§13.8). Run a true placebo instead: entries on shifted days, randomized drift signs, or the lagged-entry variant (§15.0).
+2b. <strong>Roll-clean futures daily variant.</strong> <code>futures_daily_spread_revert</code>'s holds cross roll windows in 373/403 cases (§7.6); excluding crossers leaves 30 trades at PF 0.66, t = −0.64 — underpowered, showing no detectable edge rather than proving a negative one. The decisive test is back-adjusting the spread across roll boundaries or building it from explicit contract months and decomposing crossing trades' PnL into the jump across the deleted window. Alternatively, restrict entries to windows where the full hold fits between roll periods — and always run one-position-at-a-time before quoting a t-stat.</li>
+<li><strong>Wednesday/EIA split.</strong> Report ETF-fade results excluding Wednesdays (10:30 ET EIA print inside the hold window) (§13.7).</li>
+<li><strong>Full sweep disclosure.</strong> Publish all sweep grid results, not only the selected 50/60 bps thresholds, and apply a multiple-testing deflation (§13.4).</li>
+<li><strong>Forward paper validation.</strong> Run <code>wb-arb paper</code> for 3–6 months to accumulate true out-of-sample signals and measured slippage on the paper_sim ledger.</li>
+<li><strong>Licensed tick data.</strong> Replace Yahoo cache with CME/ICE tick or at least licensed intraday data to (a) extend hourly history backward, (b) measure real spreads at the exact entry timestamps, (c) replace modeled costs with empirical ones.</li>
+<li><strong>Explicit contract-month backtests.</strong> The paper's verdict already flags this: build the spread from actual front-month CL/BZ contract pairs with correct roll dates, eliminating reliance on <code>roll_guard</code> exclusions.</li>
+<li><strong>State-space upgrade.</strong> Port the two-factor Kalman signal layer into <code>wb_arb</code> as a new <code>StrategyPlugin</code>, reusing the filter/execution infrastructure unchanged.</li>
+<li><strong>Regime-conditional sizing.</strong> Wire <code>vol_regime</code> output into position sizing rather than binary gating.</li>
+<li><strong>Additional session windows.</strong> The 08:30 EIA print (Wednesdays 10:30) and the 17:00 NYMEX close are unexplored; the framework makes adding them a one-file plugin.</li>
+<li><strong>Multi-underlier generalization.</strong> The audit+control methodology transfers to other relative-value pairs (crack spreads, gold/silver, equity pairs) — each will have its own artifact profile to discover the same way.</li>
+</ol>
+<hr />
+<h2 id="16-conclusion">16. Conclusion</h2>
+<p>Opening-window statistical arbitrage on the Brent–WTI spread shows a suggestive but statistically under-powered pattern. After auditing away three data artifacts that would have manufactured or destroyed edges — asynchronous contract rolls, <code>BZ=F</code> feed ping-pongs, and the illiquid 18:00 ET "open" — the surviving <em>session-window</em> strategies earn profit factors of ~1.9–4.5 at per-trade Sharpe ~1.1–1.8 (t = 1.5–2.5, 17–63 trades), almost entirely on 2025–2026 data (hourly samples span only ~2.4–2.9 years). The <em>daily-frequency</em> strategies are weaker and should be read separately: the ETF daily variants sit at PF ~1.2–1.3, Sharpe ~0.3, t ~1.1–1.3, while the filtered futures level fade prints PF 1.90 over 403 trades with its t-stat reported as n/a — its holds overlap and ~93% span contract-roll windows, and the 30 roll-clean holds are too few to establish anything. One hourly strategy (<code>london_ny_drift</code>) prints t = 2.51, but on just 22 trades of which 18 are from a single year — a best-of-~10-variants noise maximum reaches that level 10–20% of the time by chance. The momentum-mirror control loses exactly as a sign check requires (PF ≈ 0.15, mean −$0.305/bbl, t ≈ −3.4 on the identical 22 trades), but a same-trades mirror is deterministic and provides no independent evidence; two further unresolved mechanisms — the signal being defined on the same print assumed as the fill, and the session-level (non-causal) glitch filter on futures — could each manufacture part of the measured edge.</p>
+<p>The paper's durable contribution is methodological: a reproducible audit of a real vendor feed, a strategy family where every entry is tied to a liquid timestamp, controls designed to falsify rather than decorate, and a plugin architecture where the research signal and the live order are literally the same code. The honest bottom line for a practitioner: treat this as an exploratory result, not a deployable edge. The entry-lag test, the causal glitch filter, the Wednesday/EIA split, and forward paper trading are the four checks that will decide whether anything survives — and the framework is built so that running them requires changing parameters and data, not methodology.</p>
+<hr />
+<h2 id="17-references">17. References</h2>
+<ul>
+<li>Gatev, E., Goetzmann, W. N., &amp; Rouwenhorst, K. G. (2006). Pairs trading: performance of a relative-value arbitrage rule. <em>Review of Financial Studies</em>, 19(3), 797–827.</li>
+<li>Schwartz, E. S., &amp; Smith, J. E. (2000). Short-term variations and long-term dynamics in commodity prices. <em>Management Science</em>, 46(7), 893–911.</li>
+<li>Ornstein, L. S., &amp; Uhlenbeck, G. E. (1930). On the theory of the Brownian motion. <em>Physical Review</em>, 36(5), 823–841.</li>
+<li>Kalman, R. E. (1960). A new approach to linear filtering and prediction problems. <em>Journal of Basic Engineering</em>, 82(1), 35–45.</li>
+<li>Wilder, J. W. (1978). <em>New Concepts in Technical Trading Systems</em>. Trend Research.</li>
+<li>Dornbusch, R. (1976). Expectations and exchange rate dynamics. <em>Journal of Political Economy</em>, 84(6), 1161–1176.</li>
+<li>Barclay, C. J., &amp; Hendershott, T. (2003). Price discovery and trading after hours. <em>Review of Financial Studies</em>, 16(4), 1041–1073.</li>
+<li>Hasbrouck, J. (2007). <em>Empirical Market Microstructure</em>. Oxford University Press.</li>
+<li>EIA (U.S. Energy Information Administration). Weekly Petroleum Status Report — Cushing, OK crude stocks series.</li>
+<li>S&amp;P Global Platts / ICE. Brent crude oil assessment methodology.</li>
+<li>CME Group. WTI Crude Oil (CL) and Brent Crude Oil (BZ) futures contract specifications.</li>
+<li>NYSE Arca / issuer filings. USO and BNO ETF prospectuses (expense ratios, creation/redemption mechanics).</li>
+</ul>
+<p><em>(Repository-internal references: <code>docs/data_audit.md</code>, <code>paper/research_paper.md</code>, <code>README.md</code>.)</em></p>
+<hr />
+<hr />
+<h1 id="appendices">Appendices</h1>
+<h2 id="appendix-a-mathematical-notation-and-derivations">Appendix A. Mathematical notation and derivations</h2>
+<h3 id="a1-spread-definitions">A.1 Spread definitions</h3>
+<p>For prices <code>P_WTI,t</code>, <code>P_Brent,t</code> (any consistent quote convention — the strategies specify which):</p>
+<pre><code>Level spread (futures, $/bbl):   S_t  = P_Brent,t − P_WTI,t
+Log spread (ETF):                s_t  = ln P_Brent,t − ln P_WTI,t
+Relative gap (ETF open):         g_d  = ln(O_B,t / C_B,d−1) − ln(O_W,t / C_W,d−1)
+Hourly change:                   ΔS_t = S_t − S_{t−1}
+Divergence return:               div_ret_t = r_Brent,t − r_WTI,t
+</code></pre>
+<h3 id="a2-trade-direction-convention">A.2 Trade direction convention</h3>
+<p>All strategies use <code>direction = −sign(signal)</code> for fades (fade = opposite the dislocation) and <code>+sign(signal)</code> for the <code>london_ny_follow</code> control.</p>
+<ul>
+<li><code>Side.SHORT_SPREAD</code> = short Brent leg + long WTI leg (profits when spread falls).</li>
+<li><code>Side.LONG_SPREAD</code> = long Brent leg + short WTI leg (profits when spread rises).</li>
+</ul>
+<p>PnL per trade:</p>
+<pre><code>ETF (bps units):   gross = direction × ret_pair ;  net = gross − 0.0006
+Futures ($/bbl):   gross = direction × ΔS_hold   ;  net = gross − 0.04
+</code></pre>
+<p>where <code>ret_pair</code> is the log relative return of the pair over the holding window and <code>ΔS_hold</code> the dollar-spread change.</p>
+<h3 id="a3-ou-discretization-used-by-ou_spread_revert">A.3 OU discretization used by <code>ou_spread_revert</code></h3>
+<p>Continuous OU: <code>ds_t = θ(μ − s_t)dt + σ dW_t</code>. On daily bars with step Δt = 1:</p>
+<pre><code>Δs_t = a + b·s_{t−1} + ε_t ,   b ≈ −θ,   a ≈ θμ
+</code></pre>
+<p>Rolling OLS over <code>ou_window = 126</code> days gives <code>b̂</code>; then <code>θ̂ = −b̂</code>, <code>μ̂ = −â/b̂</code> (equivalently <code>x̄ − ȳ/slope</code> as coded), <code>half_life = ln2/θ̂</code>. Stationary std <code>σ_s = σ_ε / sqrt(2θ̂)</code> motivates the z-score denominator (implemented as the simpler 60-day rolling std of <code>s</code>).</p>
+<h3 id="a4-z-score-causality-in-etf_spread_revert">A.4 z-score causality in <code>etf_spread_revert</code></h3>
+<pre><code>spr_ret_t = Δs_t
+roll_std_t = std(spr_ret over 60d).shift(1)     # strictly pre-t information
+spr_z_t   = spr_ret_t / roll_std_t
+</code></pre>
+<p>The <code>.shift(1)</code> ensures the denominator contains no information from bar <code>t</code> — a one-line guard that eliminates a subtle lookahead most hand-rolled z-score backtests contain.</p>
+<h3 id="a5-session-time-definitions">A.5 Session-time definitions</h3>
+<p>All session logic keys on <code>et_hour</code> in <code>America/New_York</code>:</p>
+<ul>
+<li><code>03:00 ET</code> — London/ICE morning window (LondonOpenFade signal bar; LondonNYDrift <code>S_03</code> reference).</li>
+<li><code>09:00 ET</code> — NYMEX RTH open hour (<code>london_ny_drift</code> entry bar; <code>S_09</code> reference).</li>
+<li><code>09:30 ET</code> — US equity open / ETF auction (the 1h ETF bar covering 09:30–10:30 supplies <code>O</code> for the gap).</li>
+<li><code>11:30 ET</code> — close of the second 1h bar (exit for <code>etf_open_fade</code> at <code>exit_bar_offset = 1</code>).</li>
+<li><code>14:00 ET</code> — <code>london_ny_drift</code> exit bar close.</li>
+<li><code>16:00 ET</code> — equity/ETF close (daily-fade exit).</li>
+<li><code>18:00 ET</code> — Globex reopen; <strong>excluded</strong> as an entry (Artifact 3).</li>
+</ul>
+<h3 id="a6-filter-predicates-formal">A.6 Filter predicates (formal)</h3>
+<pre><code>roll_guard:    drop bar if et_day ∈ [18,24] (CL) or et_day ∈ {28..31,1..3} (BZ)
+glitch_guard:  drop session if ∃ bar: |ΔS| &gt; thr_d or |div_ret| &gt; thr_r
+               where thr_d = 0.45 × (median bar spacing in hours),
+               thr_r = 0.008 × (median bar spacing in hours)
+               — thresholds are calibrated per-hour and scaled to the
+               bar interval, so they are ~unchanged on 1h bars and
+               ~24× larger on 1d bars (§7.6)
+holiday_guard: drop session if et_date ∈ NYSE_HOLIDAYS (2024–2027 table)
+vol_regime:    keep bar only if std(ΔS, 20 bars).shift(1) ≥ 0.03   (or NaN warmup)
+</code></pre>
+<hr />
+<h2 id="appendix-b-full-parameter-tables">Appendix B. Full parameter tables</h2>
+<h3 id="b1-etf_open_fade-etf_daily_open_fade">B.1 <code>etf_open_fade</code> / <code>etf_daily_open_fade</code></h3>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+<th>Reported values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>gap_thresh_bps</code></td>
+<td>60.0</td>
+<td>50, 60</td>
+</tr>
+<tr>
+<td><code>exit_bar_offset</code> (1h only)</td>
+<td>1 (≈11:30 ET)</td>
+<td>1</td>
+</tr>
+<tr>
+<td>cost</td>
+<td>0.0006 (6 bps RT)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>unit</td>
+<td>bps</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b2-ou_spread_revert">B.2 <code>ou_spread_revert</code></h3>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ou_window</code></td>
+<td>126 days</td>
+</tr>
+<tr>
+<td><code>z_window</code></td>
+<td>60 days</td>
+</tr>
+<tr>
+<td><code>entry_z</code></td>
+<td>2.0</td>
+</tr>
+<tr>
+<td><code>exit_z</code></td>
+<td>0.0</td>
+</tr>
+<tr>
+<td><code>min_theta</code></td>
+<td>0.01</td>
+</tr>
+<tr>
+<td><code>max_half_life</code></td>
+<td>60 days</td>
+</tr>
+<tr>
+<td><code>max_hold_days</code></td>
+<td>10</td>
+</tr>
+<tr>
+<td><code>confirm_reversion</code></td>
+<td>True</td>
+</tr>
+<tr>
+<td>cost</td>
+<td>0.0006</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b3-etf_spread_revert">B.3 <code>etf_spread_revert</code></h3>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>z_thresh</code></td>
+<td>2.0</td>
+</tr>
+<tr>
+<td><code>lookback</code></td>
+<td>60 days</td>
+</tr>
+<tr>
+<td>cost</td>
+<td>0.0006</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b4-futures_daily_spread_revert">B.4 <code>futures_daily_spread_revert</code></h3>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lookback</code></td>
+<td>180 days (min 90)</td>
+</tr>
+<tr>
+<td><code>z_thresh</code></td>
+<td>1.75</td>
+</tr>
+<tr>
+<td><code>hold_days</code></td>
+<td>10 (filtered bars)</td>
+</tr>
+<tr>
+<td><code>max_hold_calendar_days</code></td>
+<td>21</td>
+</tr>
+<tr>
+<td>cost</td>
+<td>$0.04/bbl RT</td>
+</tr>
+<tr>
+<td>metadata</td>
+<td><code>spans_roll_window</code> flag per trade</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b5-london_open_fade">B.5 <code>london_open_fade</code></h3>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>min_shock</code></td>
+<td>$0.12/bbl</td>
+</tr>
+<tr>
+<td><code>max_shock</code></td>
+<td>$0.45/bbl</td>
+</tr>
+<tr>
+<td><code>horizon_hours</code></td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>open_hour</code></td>
+<td>3 (ET)</td>
+</tr>
+<tr>
+<td>cost</td>
+<td>$0.04/bbl RT</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b6-london_ny_drift-london_ny_follow">B.6 <code>london_ny_drift</code> / <code>london_ny_follow</code></h3>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>drift_thresh</code></td>
+<td>$0.25/bbl</td>
+</tr>
+<tr>
+<td><code>london_hour</code></td>
+<td>3</td>
+</tr>
+<tr>
+<td><code>ny_entry_hour</code></td>
+<td>9</td>
+</tr>
+<tr>
+<td><code>ny_exit_hour</code></td>
+<td>14</td>
+</tr>
+<tr>
+<td>cost</td>
+<td>$0.04/bbl RT</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b7-risk-config-defaults">B.7 Risk config defaults</h3>
+<p><code>max_daily_trades=1</code>, <code>max_notional_usd=25000</code>, <code>daily_loss_limit_usd=1000</code>, <code>min_wti_volume=100</code>, <code>min_brent_volume=50</code>, <code>max_hourly_spread_jump=0.45</code>, <code>max_hourly_div_ret=0.008</code>, roll windows CL (18,24) / BZ (28→3), IBKR <code>min_dte_days=7</code>, <code>etf_notional_per_leg_usd=5000</code>, <code>futures_contracts=1</code>.</p>
+<hr />
+<h2 id="appendix-c-data-dictionary">Appendix C. Data dictionary</h2>
+<p>Aligned frame columns produced by <code>align_pair()</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Definition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Open_wti</code>, <code>High_wti</code>, <code>Low_wti</code>, <code>Close_wti</code>, <code>Volume_wti</code></td>
+<td>WTI leg OHLCV</td>
+</tr>
+<tr>
+<td><code>Open_br</code>, <code>High_br</code>, <code>Low_br</code>, <code>Close_br</code>, <code>Volume_br</code></td>
+<td>Brent leg OHLCV</td>
+</tr>
+<tr>
+<td><code>spread</code></td>
+<td><code>Close_br − Close_wti</code> ($/bbl)</td>
+</tr>
+<tr>
+<td><code>d_spread</code></td>
+<td><code>spread.diff()</code></td>
+</tr>
+<tr>
+<td><code>ret_wti</code>, <code>ret_br</code></td>
+<td>leg simple returns</td>
+</tr>
+<tr>
+<td><code>div_ret</code></td>
+<td><code>ret_br − ret_wti</code></td>
+</tr>
+<tr>
+<td><code>et_date</code>, <code>et_day</code>, <code>et_hour</code></td>
+<td>America/New_York session fields</td>
+</tr>
+</tbody>
+</table>
+<p><code>TradeRecord</code> fields: <code>strategy</code>, <code>entry_time</code>, <code>exit_time</code>, <code>side</code> (LONG_SPREAD/SHORT_SPREAD), <code>asset_class</code> (ETF/FUTURES), <code>signal_value</code>, <code>wti_entry/exit</code>, <code>brent_entry/exit</code>, <code>gross_pnl</code>, <code>cost</code>, <code>net_pnl</code>, <code>unit</code>, <code>metadata</code>.</p>
+<hr />
+<h2 id="appendix-d-strategy-pseudocode">Appendix D. Strategy pseudocode</h2>
+<h3 id="d1-etf_open_fade-1h">D.1 <code>etf_open_fade</code> (1h)</h3>
+<pre><code>for each et_date d in clean data:
+    bars = session d hourly bars, sorted
+    if len(bars) &lt;= exit_bar_offset+1: continue
+    O_W, C_W_prev = bars[0].Open_wti, prev_session.last.Close_wti
+    O_B, C_B_prev = bars[0].Open_br,  prev_session.last.Close_br
+    gap = ln(O_B/C_B_prev) − ln(O_W/C_W_prev)
+    if |gap·10000| &lt;= gap_thresh_bps: continue
+    X_W, X_B = bars[exit_bar_offset].Close_wti/br
+    ret = ln(X_B/O_B) − ln(X_W/O_W)
+    gross = −sign(gap) · ret ; net = gross − cost
+    emit TradeRecord(entry=bars[0].t, exit=bars[exit_bar_offset].t, ...)
+</code></pre>
+<h3 id="d2-london_ny_drift">D.2 <code>london_ny_drift</code></h3>
+<pre><code>for each et_date d:
+    by_hour = group bars by et_hour
+    require hours {3,9,14} present and Brent volume &gt; min at 9 and 14
+    S03 = Open_br(3) − Open_wti(3);  S09 = Open_br(9) − Open_wti(9)
+    S14 = Close_br(14) − Close_wti(14)
+    drift = S09 − S03
+    if |drift| &lt;= drift_thresh: continue
+    gross = −sign(drift) · (S14 − S09) ; net = gross − cost
+    emit TradeRecord(entry=hour-9 bar, exit=hour-14 bar, ...)
+</code></pre>
+<h3 id="d3-ou_spread_revert-state-machine">D.3 <code>ou_spread_revert</code> (state machine)</h3>
+<pre><code>for i in 1..n-1:
+    if active position:
+        z = ou_z[i-1]  (signal on prior completed bar)
+        if z crossed exit_z toward mean or hold &gt;= max_hold_days:
+            close at bar i open prices; active = None
+    if no active position:
+        entry = check_entry(df, i-1): |z|&gt;=2, ou_valid, optional confirm
+        if entry: open at bar i open; active = entry
+flush residual at end_of_data
+</code></pre>
+<hr />
+<h2 id="appendix-e-reproduction-commands">Appendix E. Reproduction commands</h2>
+<pre><code class="language-bash"># install
+pip install -e .            # core
+pip install -e '.[dev]'     # + pytest/ruff
+
+# refresh public data cache
+wb-arb pull --data-source yfinance
+
+# list plugins / preflight
+wb-arb plugins
+wb-arb doctor -c configs/default.json
+
+# headline backtests (net of modeled costs)
+wb-arb backtest -s etf_open_fade -c configs/paper_etf.json -o trades.csv
+wb-arb backtest -s etf_open_fade --params '{&quot;gap_thresh_bps&quot;:50}'
+wb-arb backtest -s london_ny_drift -c configs/default.json
+wb-arb backtest -s london_open_fade
+wb-arb backtest -s etf_daily_open_fade --params '{&quot;gap_thresh_bps&quot;:60}'
+wb-arb backtest -s futures_daily_spread_revert -c configs/futures_daily_spread_revert.json
+
+# parameter sensitivity
+wb-arb sweep -s etf_open_fade --grid '{&quot;gap_thresh_bps&quot;:[40,50,60,80]}'
+
+# live-ish path (paper only by default)
+wb-arb signal -c configs/paper_etf.json
+wb-arb paper  -c configs/paper_etf.json     # JSONL ledger, no broker
+wb-arb flatten --executor paper_sim -y      # requires --live or dry_run:false + -y
+
+# tests
+pytest
+</code></pre>
+<p>Config files: <code>configs/default.json</code>, <code>configs/paper_etf.json</code>, <code>configs/live_futures.json</code>, <code>configs/futures_daily_spread_revert.json</code>.</p>
+<hr />
+<h2 id="appendix-f-figure-index">Appendix F. Figure index</h2>
+<table>
+<thead>
+<tr>
+<th>Figure</th>
+<th>File</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>figures/fig1_architecture.png</code></td>
+<td>End-to-end architecture: data → spread → two-factor signal → IBKR execution (companion paper)</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>figures/fig2_two_factor_decomposition.png</code></td>
+<td>Two-factor <code>S_t = ξ_t + χ_t</code> decomposition (companion paper)</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>figures/fig3_static_vs_two_factor.png</code></td>
+<td>Static vs moving-equilibrium z-score behavior (companion paper)</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>figures/fig4_signal_geometry.png</code></td>
+<td>Entry/exit geometry for shock-exhaustion signals (companion paper)</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>figures/fig5_adx_exhaustion.png</code></td>
+<td>ADX rollover entry detail (companion paper)</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>figures/fig6_results.png</code></td>
+<td>Reported Sharpe comparison (companion paper)</td>
+</tr>
+</tbody>
+</table>
+<p>Figures are generated by <code>paper/make_figures.py</code> and belong to the companion state-space paper (<code>research_paper.md</code>) — <strong>they are not reproduced in this document</strong>; they are listed here only for cross-reference. This paper's quantitative content is fully specified in the tables of Sections 4–7 and Appendices B–D. A proper figure set for this paper (equity curves, yearly attribution, session-timing diagrams, the <code>d_spread</code> artifact histogram) is future work.</p>
+<hr />
+<h2 id="appendix-g-glossary">Appendix G. Glossary</h2>
+<ul>
+<li><strong>BZ / Brent</strong> — ICE Brent crude futures/assessment; the waterborne benchmark leg.</li>
+<li><strong>CL / WTI</strong> — NYMEX WTI crude futures; the U.S. inland benchmark leg.</li>
+<li><strong>USO / BNO</strong> — exchange-traded funds tracking WTI and Brent futures curves; roll-free, equity-auction traded proxies used for the ETF strategies.</li>
+<li><strong>Spread</strong> — <code>P_Brent − P_WTI</code> in $/bbl, or its log analogue for ETFs.</li>
+<li><strong>LONG_SPREAD / SHORT_SPREAD</strong> — the two directions of the pairs position.</li>
+<li><strong>Roll / roll_guard</strong> — the monthly futures contract switch; CL and BZ roll asynchronously, creating artificial spread jumps.</li>
+<li><strong>Glitch</strong> — vendor feed artifact where <code>BZ=F</code> ping-pongs across contract months intraday.</li>
+<li><strong>Opening-gap fade</strong> — fading the relative overnight gap between the two legs at the 09:30 ET auction.</li>
+<li><strong>London→NY drift</strong> — the spread's move during 03:00–09:00 ET European hours, faded during 09:00–14:00 ET U.S. hours.</li>
+<li><strong>OU process</strong> — Ornstein–Uhlenbeck mean-reverting process; the basis of <code>ou_spread_revert</code>.</li>
+<li><strong>PF / Sharpe / t-stat</strong> — profit factor, annualized per-trade Sharpe, per-trade t-statistic (see Section 5.4, 9.3).</li>
+<li><strong>Parity</strong> — the design principle that research and live execution share identical signal code.</li>
+<li><strong>bps</strong> — basis points; 1 bp = 0.01%.</li>
+</ul>
+<hr />
+<hr />
+<h2 id="appendix-h-extended-analysis-worked-examples-attribution-and-robustness-checklist">Appendix H. Extended analysis: worked examples, attribution, and robustness checklist</h2>
+<h3 id="h1-anatomy-of-an-etf_open_fade-trade">H.1 Anatomy of an <code>etf_open_fade</code> trade</h3>
+<p>Consider a representative trigger (values illustrative of the trade-log schema):</p>
+<pre><code>strategy      = etf_open_fade
+entry_time    = 2026-03-11 13:30 UTC   (09:30 ET auction bar open)
+exit_time     = 2026-03-11 15:30 UTC   (11:30 ET bar close)
+side          = SHORT_SPREAD           (gap &gt; 0 → short BNO / long USO)
+signal_value  = +82.8                  (gap bps)
+gap_thresh    = 60.0
+o_uso         = 118.42                 (USO open)
+c_prev_uso    = 117.90                 (prior USO close)
+o_bno         = 46.81                  (BNO open)
+c_prev_bno    = 46.22                  (prior BNO close)
+ret_pair      = ln(46.55/46.81) − ln(118.10/118.42)  ≈ −0.0029 (pair fell ~28.6 bps)
+gross         = −sign(+82.8) · ret_pair ≈ +0.0029  → +28.6 bps
+cost          = 0.0006                (6 bps)
+net           = +22.6 bps
+</code></pre>
+<p>The mechanics worth noting: the <em>signal</em> is the overnight relative gap (BNO gapped up more than USO in log terms), the <em>position</em> is short the outperforming leg, and the <em>exit</em> is fixed at the second hourly bar close — not at a profit target, stop, or signal reversal. The strategy is a pure "hold the window" trade; its entire edge is the conditional expectation <code>E[−sign(gap)·ret_pair | |gap|&gt;θ]</code> being positive.</p>
+<h3 id="h2-anatomy-of-a-london_ny_drift-trade">H.2 Anatomy of a <code>london_ny_drift</code> trade</h3>
+<pre><code>entry_time = session day, 09:00 ET bar open
+exit_time  = same day, 14:00 ET bar close
+S03        = Brent−WTI spread at 03:00 ET bar open   (London reference)
+S09        = spread at 09:00 ET bar open             (NY entry)
+S14        = spread at 14:00 ET bar close            (NY exit)
+drift      = S09 − S03                               (European-hours move)
+gross      = −sign(drift) · (S14 − S09)
+net        = gross − $0.04
+</code></pre>
+<p>Example shape: Brent sells off vs WTI during London hours (<code>drift = −$0.31</code>), triggering <code>LONG_SPREAD</code> at the NYMEX open; if U.S. hours see the spread recover (<code>S14 − S09 = +$0.22</code>), gross = +$0.22, net = +$0.18/bbl per unit. The trade monetizes the cross-session reversion hypothesis formalized in Section 6.8 (the −0.19 drift/NY-move correlation on the ~339 clean-day daily sample is descriptive context for the same effect).</p>
+<h3 id="h3-per-year-attribution-interpretation-guide">H.3 Per-year attribution (interpretation guide)</h3>
+<p><code>BacktestSummary.yearly_breakdown</code> reports, per calendar year: trade count, win rate, average net, total net. For the ETF fade, expect the breakdown to show:</p>
+<ul>
+<li><strong>Sparse years</strong> (quiet crude regimes): few or zero triggers — correct behavior for a threshold strategy.</li>
+<li><strong>2026 cluster</strong>: the majority of trades and PnL — flagged in Section 10 as the regime-concentration caveat.</li>
+<li><strong>Drawdown years</strong>: visible as negative <code>total_net</code> years; the 1h variant's −1.5% max DD implies at most a couple of modestly losing clusters.</li>
+</ul>
+<p>When reading yearly tables, weight by trade count: a year with 2 trades and +$0.40 is noise; a year with 15 trades and −$0.30 is information.</p>
+<h3 id="h4-robustness-checklist-applied-to-this-study">H.4 Robustness checklist applied to this study</h3>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Status</th>
+<th>Where addressed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Entry timestamp is a real, liquid price</td>
+<td>Partial</td>
+<td>ETF 09:30 auction and NYMEX 09:00 bar are liquid, <strong>but the signal is defined on the same print assumed as the fill</strong> (§13.6); lagged-entry test pending</td>
+</tr>
+<tr>
+<td>No lookahead in signals</td>
+<td>Partial</td>
+<td>Estimates on completed bars and <code>.shift(1)</code> z-denominators are clean, <strong>but <code>glitch_guard</code> drops whole sessions based on bars after entry</strong> for futures (§13.5)</td>
+</tr>
+<tr>
+<td>Data artifacts removed</td>
+<td>Partial</td>
+<td>roll_guard + glitch_guard on futures only; ETF strategies run unfiltered by design (§5.2); and the hourly futures results still rest on ~1–2-year samples where artifact exposure is hardest to audit (§7.6)</td>
+</tr>
+<tr>
+<td>Costs modeled</td>
+<td>Weak</td>
+<td>Flat modeled costs; 15bps/$0.10 stress ≈ breakeven (§12.3); real slippage unmeasured → paper_sim next</td>
+</tr>
+<tr>
+<td>Controls falsify the idea</td>
+<td>Partial</td>
+<td><code>london_ny_follow</code> loses as expected on the identical 22 trades (PF 0.15, t = −3.4) — but a same-trades mirror is deterministic and gives no independent evidence; bid-ask bounce penalizes the mirror too (§7.4)</td>
+</tr>
+<tr>
+<td>Out-of-sample evidence</td>
+<td>None</td>
+<td>All results are full-sample/in-sample; forward paper run pending (§15.0, §15.5)</td>
+</tr>
+<tr>
+<td>Multiple-testing awareness</td>
+<td>Weak</td>
+<td>~8–10 variants explored, best reported; no deflation applied; thresholds sweep-selected (§13.4)</td>
+</tr>
+<tr>
+<td>Statistical significance</td>
+<td>Below conventional bar</td>
+<td>Best hourly t = 2.51 on 22 trades (one-sided p ≈ 0.01); a best-of-~10-variants noise maximum reaches that ~10–20% of the time (§7.6, §9.1)</td>
+</tr>
+<tr>
+<td>Regime dependence disclosed</td>
+<td>Pass</td>
+<td>2026 clustering reported explicitly; Wednesday/EIA contamination flagged (§13.7)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="h5-why-the-brent-leg-is-the-binding-constraint">H.5 Why the Brent leg is the binding constraint</h3>
+<p><code>BZ=F</code> trades ~7–8× thinner than <code>CL=F</code> in the hourly feed (Section 4.5). In a spread trade both legs must fill; the expected cost of the package is dominated by the worse leg. Two practical implications:</p>
+<ol>
+<li><strong>Execution sequencing:</strong> work the Brent leg first or use exchange-supported spread orders where available (CME has no native CL/BZ inter-commodity spread; legs must be timed manually or via synthetic spread algorithms).</li>
+<li><strong>Size limits:</strong> the modeled $0.04/bbl assumes near-mid fills. At size, the Brent leg's spread widens first — stress tests should double the Brent-side cost before scaling beyond <code>max_notional_usd</code>.</li>
+</ol>
+<p>For the ETF pair the asymmetry is milder (BNO is smaller than USO but both are Arca-listed and liquid at the open), which is one reason the ETF variant is the recommended first deployment.</p>
+<h3 id="h6-the-deeper-statistical-point-what-a-t-of-25-on-22-trades-means">H.6 The deeper statistical point: what a t of 2.5 on 22 trades means</h3>
+<p>With n = 22 and per-trade Sharpe ~1.8, the standard error of the mean is <code>std/√n</code>; the observed t = 2.51 means the edge is ~2.5 standard errors from zero — nominally significant, but the sample is small enough that a couple of trades move it across the threshold either way, and 18 of the 22 trades sit in a single year. The control result does <em>not</em> strengthen this the way it might appear to: the momentum mirror's t = −3.4 is arithmetic on the identical trades (<code>mirror net = −fade net − 2·cost</code>), so it confirms only that the sign convention is consistent, not that the effect is real or tradeable. What would move the posterior is evidence the mirror cannot provide — a placebo on different trades, the lagged-entry test, or forward paper results. This is why the paper treats the control as a sign check, not co-equal evidence.</p>
+<h3 id="h7-transferability-of-the-methodology">H.7 Transferability of the methodology</h3>
+<p>The four-step recipe generalizes to any relative-value backtest:</p>
+<ol>
+<li><strong>Audit the difference series first</strong> — histogram <code>d_spread</code>; bimodal jump mass = artifact.</li>
+<li><strong>Match entries to liquid timestamps</strong> — verify the entry price exists in finer-grained data.</li>
+<li><strong>Build the mirror control</strong> — the momentum/fade opposite must lose for the right reason.</li>
+<li><strong>Count filter rejections</strong> — if cleaning removes &gt;10% of bars, understand why before trusting the rest.</li>
+</ol>
+<p>Each step caught a real problem in this study (Sections 4.2–4.4, 7.4). None require domain-specific machinery — which is the point of publishing the recipe alongside the results.</p>
+<hr />
+<p><em>End of appendices. Author: Aryan Sirsavkar.</em></p></body></html>

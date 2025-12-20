@@ -16,6 +16,9 @@ build/
 *.parquet
 *.log
 
+# Archived result tables quoted in the paper (kept for reproducibility)
+!paper/results/*.csv
+
 # Secrets / local env
 .env
 *.pem
