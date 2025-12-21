@@ -1,9 +1,16 @@
-"""Render research_paper_detailed.md to a styled HTML file for headless PDF printing."""
+"""Render a markdown paper to styled HTML for headless PDF printing.
+
+Usage: python md_to_html.py [input.md] [output.html]
+Defaults to research_paper_detailed.md -> research_paper_detailed.html.
+"""
+import sys
 import markdown
 from pathlib import Path
 
-SRC = Path(__file__).parent / "research_paper_detailed.md"
-OUT = Path(__file__).parent / "research_paper_detailed.html"
+_name = sys.argv[1] if len(sys.argv) > 1 else "research_paper_detailed.md"
+_out_name = sys.argv[2] if len(sys.argv) > 2 else _name.replace(".md", ".html")
+SRC = Path(__file__).parent / _name
+OUT = Path(__file__).parent / _out_name
 
 CSS = """
 @page { size: A4; margin: 2.2cm 2cm; }
