@@ -9,7 +9,7 @@
 
 Most retail quantitative research fails at the data layer rather than the modeling layer. Continuous-contract feeds stitch prices across contract rolls, intraday bars contain feed glitches, and session boundaries follow conventions the data does not respect. Strategies built on such data can report excellent backtests that are entirely artifacts. This paper presents **wb-arb**, a research framework for statistical arbitrage on the WTI-Brent spread built on a simple premise: the audit machinery should be part of the framework, not an afterthought.
 
-The framework organizes the research pipeline as four typed component layers (data provision, causal risk filtering, strategy generation, and execution) behind a single registry, with roughly 3,100 lines of implementation and a 55-test automated suite. Its central design axiom is parity: backtest trades and live signals are produced by the same signal logic, so research and production cannot diverge. Four shipped risk filters encode the artifacts found during a documented data audit, and every filter reports exactly what it rejected so results can be audited rather than trusted.
+The framework organizes the research pipeline as four typed component layers (data provision, causal risk filtering, strategy generation, and execution) behind a single registry, with roughly 3,100 lines of implementation and a 55-test automated suite. Its central design axiom is parity: backtest trades and live signals are produced by the same signal logic, so research and production should not diverge (Section 6.2). Four shipped risk filters encode the artifacts found during a documented data audit, and every filter reports exactly what it rejected so results can be audited rather than trusted.
 
 We apply the framework to itself. A family of session-timed spread strategies serves as a demonstration workload, and the audit layer's findings, including one strategy whose apparent profit factor of 1.90 collapses to an underpowered, roll-contaminated subset once holds are checked against roll windows, are reported as the paper's primary result. Strategy-level statistics are secondary; the contribution is the structure that makes self-deception visible.
 
@@ -28,14 +28,14 @@ Pairs-trading and spread-reversion strategies are easy to write and hard to trus
 3. **Session-convention mismatches.** "The open" means different things at 09:30 ET (US equity open), 03:00 ET (London crude open), and 18:00 ET (Globex reopen, which on daily bars is illiquid and discontinuous).
 4. **Statistical overreach.** Small trade counts, overlapping holds, nested parameter grids, and regime-clustered triggers all inflate nominal t-statistics.
 
-Each of these was encountered concretely during this project (Sections 5 and 8). The uncomfortable finding is that a naive backtest of a daily z-score spread-reversion rule on CL/BZ produced a profit factor of 2.67 and t = 7.59, a result good enough to fund a desk, that dissolved under audit into roll-window artifacts and an underpowered clean subset. A framework that cannot catch its own flagship artifact is not a research framework; it is a number generator.
+Each of these was encountered concretely during this project (Sections 5 and 8). The uncomfortable finding is that a naive backtest of a daily z-score spread-reversion rule on CL/BZ produced a profit factor of 2.67 and a nominal t = 7.59 (unreliable under overlapping holds; see Section 7.3), a result good enough to fund a desk, that dissolved under audit into roll-window artifacts and an underpowered clean subset. A framework that cannot catch its own flagship artifact is not a research framework; it is a number generator.
 
 ### 1.2 What this paper is, and is not
 
 This is a framework paper. We do not claim a tradeable edge; the strategy results in Section 8 are deliberately small and heavily caveated, serving as a demonstration workload that exercises every component. The claims are structural:
 
 - A typed component contract layer that makes every stage of the pipeline substitutable and inspectable.
-- A causal engine in which research signals and live signals are produced by literally the same code.
+- A causal engine in which research signals and live signals traverse the same code path and inputs.
 - An audit layer of composable risk filters that quantify their own rejections and are themselves tested for causality failures.
 - A reproducibility discipline (archived trade lists with SHA-256 manifests) that turned an unexplainable 44-to-22 trade-count discrepancy into a documented, bounded uncertainty rather than a hidden bug.
 
@@ -60,7 +60,7 @@ Four principles drove the architecture. Each exists because a specific failure m
 
 **P1: Causality by construction.** A strategy may only use information available at decision time. This is enforced structurally: strategies iterate bars in order, filters operate on completed bars only, and the live signal path evaluates the same trailing window as the backtest path. Where causality cannot be fully guaranteed, for example a filter that drops an entire session based on a later bar, the limitation is documented in the filter's contract rather than hidden (Section 5.3).
 
-**P2: Parity between research and production.** The signal logic that produces backtest trades is the signal logic that produces live orders. There is no separate research implementation to drift out of sync. This eliminates the most common live-trading failure mode: divergence between what was tested and what trades.
+**P2: Parity between research and production.** The signal logic that produces backtest trades is the signal logic that produces live orders. There is no separate research implementation to drift out of sync. This reduces the most common live-trading failure mode, divergence between what was tested and what trades, though it does not eliminate it: filters that act at session granularity introduce a residual gap (Section 5.3), and a replay test comparing live signals against backtest trades is listed as future work (Section 10).
 
 **P3: Auditable rejections.** Every filter returns a cleaned dataset plus a rejection-count dictionary. A backtest that silently drops 70% of sessions is indistinguishable from a good strategy until you count the drops; wb-arb makes the drop count a first-class output of every run.
 
@@ -81,7 +81,7 @@ Let C and B denote the WTI and Brent leg price panels observed at bar timestamps
   M  =  Metrics(T)           summary statistics
   rho =  E(sigma_t)          execution receipt (paper or broker)
 
-where X_0 = X and A is the alignment operator (inner join on timestamps, timezone normalization to America/New_York, derived fields such as the spread and its differences), each F_i is a non-anticipative filter returning a cleaned frame and a rejection-count vector r_i (when judging bar t it may use only data up to t), S_theta is a parameterized strategy, and E is an execution plugin. The registry maps component names to implementations, so any stage can be substituted without modifying the composition.
+where X_0 = X and A is the alignment operator (inner join on timestamps, timezone normalization to America/New_York, derived fields such as the spread and its differences), each F_i is a non-anticipative filter returning a cleaned frame and a rejection-count vector r_i (when judging bar t it may use only data up to t; the glitch guard's session-level drop is the documented exception, Section 5.3), S_theta is a parameterized strategy, and E is an execution plugin. The registry maps component names to implementations, so any stage can be substituted without modifying the composition.
 
 ### 3.2 Component contracts
 
@@ -177,7 +177,7 @@ The glitch guard's predicate uses completed bars, but its action drops the entir
 
 ### 5.4 The deeper finding: bar-level filtering is not hold-level cleanliness
 
-Section 8 documents the audit's most important negative result. The daily futures spread-reversion strategy applies all three data guards to signal bars and still produces 403 trades at PF 1.90, but 373 of 403 holding periods cross a roll window in calendar time. Deleting roll-window bars does not remove the contract jump inside the spread level that the hold traverses. The 30 roll-clean holds show PF 0.66, t = -0.64, too few to distinguish "no edge" from the full-sample mean, and selected by calendar position. Signal-bar filtering is necessary but not sufficient; hold-level artifact accounting is a framework gap this paper makes explicit rather than papering over.
+Section 8 documents the audit's most important negative result. The daily futures spread-reversion strategy applies all three data guards to signal bars and still produces 403 trades at PF 1.90, but 373 of 403 holding periods cross a roll window in calendar time. Deleting roll-window bars does not remove the contract jump inside the spread level that the hold traverses. The 30 roll-clean holds show PF 0.66, t = -0.64, too few to distinguish "no edge" from the full-sample mean, and selected by calendar position; moreover, with a 10-bar hold most calendar positions cross a roll window, so the 30 roll-clean trades are an unusual subset rather than a random one. Signal-bar filtering is necessary but not sufficient; hold-level artifact accounting is a framework gap this paper makes explicit rather than papering over.
 
 ---
 
@@ -191,7 +191,7 @@ Two executors ship: a paper simulator that appends structured records to a JSONL
 
 ### 6.2 Why parity matters here specifically
 
-The strategies in this framework are session-timed: they fire at specific ET hours on specific bar types. A research stack that approximates "the 09:30 ET open" differently from production (different bar alignment, timezone handling, or fill assumptions) would invalidate every result. Because the live signal consumes the same aligned frame and the same filter chain as the backtest, a live signal is by construction the signal the backtest would have produced on that bar.
+The strategies in this framework are session-timed: they fire at specific ET hours on specific bar types. A research stack that approximates "the 09:30 ET open" differently from production (different bar alignment, timezone handling, or fill assumptions) would invalidate every result. Because the live signal consumes the same aligned frame and the same filter chain as the backtest, a live signal should reproduce the signal the backtest would have produced on that bar; a replay test verifying this empirically is future work (Section 10).
 
 ---
 
@@ -212,7 +212,7 @@ The sweep engine exists to expose threshold sensitivity. The drift-threshold gri
 | 0.19 | 40 | - | - | - | 1.21 |
 | 0.25 | 22 | 72.7% | +$0.225 | 4.47 | 2.51 |
 
-The reported t = 2.51 sits at the top of a sweep-selected grid; t rises monotonically with the threshold, which is what a selected extreme looks like. The framework's contribution is making this visible: sweep output is ranked and inspectable, and this paper counts grid points as trials rather than pretending the headline configuration was chosen a priori.
+The reported t = 2.51 sits at the top of a sweep-selected grid; t rises monotonically with the threshold, which is what a selected extreme looks like. No formal multiple-testing correction (for example a deflated Sharpe ratio) is applied; t = 2.51 is an uncorrected nominal value. The framework's contribution is making this visible: sweep output is ranked and inspectable, and this paper counts grid points as trials rather than pretending the headline configuration was chosen a priori.
 
 ### 7.3 Metrics and their pitfalls
 
@@ -224,7 +224,7 @@ The metrics module documents its own conventions because they matter:
 
 ### 7.4 Negative results are first-class
 
-The causal OU strategy loses money outright (PF 0.23, t = -1.98); the daily ETF open-gap fade shows +41% cumulative return hiding a -38.2% max drawdown; the London-New York momentum mirror loses at PF about 0.15, t about -3.4, confirming the drift strategy's sign is not an artifact of direction convention. All are reported with the same machinery as winners. A framework that only surfaces positive results is just a backtest; wb-arb's filter counts, yearly attribution, and archived lists make negative and ambiguous results equally auditable.
+The causal OU strategy loses money outright (PF 0.23, t = -1.98); the daily ETF open-gap fade shows +41% cumulative return hiding a -38.2% max drawdown; the London-New York momentum mirror loses at PF about 0.15, t about -3.4. The mirror's loss is arithmetic given the fade's profit plus costs, so it serves only as a sign check on the implementation, not as independent evidence of reversion. All are reported with the same machinery as winners. A framework that only surfaces positive results is just a backtest; wb-arb's filter counts, yearly attribution, and archived lists make negative and ambiguous results equally auditable.
 
 ---
 
@@ -273,7 +273,7 @@ The session-window fades (PF ~1.9-4.5, t 1.5-2.5, n = 17-63) are suggestive: con
 
 wb-arb's contribution is structural: a plugin architecture where the audit layer is as much a part of the system as the strategies, where research and live signals are produced by the same code path, and where every reported number is backed by an archived, hashed trade list. Applied to WTI-Brent session strategies, the framework's most valuable output was negative: it caught a profit factor of 2.67 and t = 7.59 result and reduced it to an artifact demonstration, and it turned an unexplainable trade-count discrepancy into documented uncertainty.
 
-Future work, in priority order: (1) explicit contract-month data with back-adjusted spreads to resolve hold-level roll contamination; (2) a causal variant of the glitch guard that drops bars rather than sessions; (3) walk-forward evaluation to replace full-sample sweep selection; (4) deferred robustness tests (lagged entry, a placebo signal, a Wednesday-session split); (5) portfolio-level aggregation across the session strategies; (6) a two-factor Schwartz-Smith state-space strategy with Kalman filtering; identifying transitory and permanent factors from a single front-month series per leg is harder than the original multi-maturity futures setting, and roll-window jumps would contaminate the state estimates.
+Future work, in priority order: (1) explicit contract-month data with back-adjusted spreads to resolve hold-level roll contamination; (2) a causal variant of the glitch guard that drops bars rather than sessions; (3) walk-forward evaluation to replace full-sample sweep selection; (4) deferred robustness tests (lagged entry, a placebo signal, a Wednesday-session split); (5) portfolio-level aggregation across the session strategies; (6) a two-factor Schwartz-Smith state-space strategy with Kalman filtering; identifying transitory and permanent factors from a single front-month series per leg is harder than the original multi-maturity futures setting, and roll-window jumps would contaminate the state estimates; (7) a replay test that compares live-path signals against backtest trades on archived data to verify parity empirically (Section 6.2).
 
 ---
 
@@ -305,4 +305,8 @@ All strategies implement both backtest trade generation and point-in-time signal
 | London-NY momentum mirror | CL/BZ, 1h | Momentum mirror of the drift fade (sign control) | $0.04/bbl |
 | Futures daily spread reversion | CL/BZ, 1d | Fade daily spread z > 1.75 (180-day lookback); 10-bar hold, <=21 calendar days | $0.04/bbl |
 
-Any table row can be reproduced by running the framework's backtest command with the corresponding strategy name and configuration, overriding parameters as needed and sweeping grids for sensitivity. Every run prints filter rejection counts, and trade lists are archived with data hashes for exact diffing.
+Any table row can be reproduced from the project repository (`github.com/HanSolo151/wti-brent-open-arb`, code revision `96752f6`) with the framework's command-line interface. The shipped configurations are `configs/default.json` (daily research), `configs/paper_etf.json` (ETF paper trading), `configs/live_futures.json` (futures), and `configs/futures_daily_spread_revert.json`. For example, the headline ETF row is reproduced by
+
+    wb-arb backtest -s etf_open_fade -c configs/paper_etf.json
+
+parameters are overridden with `--params '{"key": value}'`, and sensitivity grids are explored with the sweep command. Every run prints filter rejection counts, and trade lists are archived with data hashes for exact diffing.
