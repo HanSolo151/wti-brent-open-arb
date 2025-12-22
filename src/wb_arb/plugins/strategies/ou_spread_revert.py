@@ -62,8 +62,8 @@ class OUSPreadRevertStrategy(StrategyPlugin):
         slope = cov / var.replace(0.0, np.nan)
 
         # OU discretization on daily bars: delta_s = theta * (mu - s_lag) + noise.
-        # Regression gives slope ~= -theta and intercept ~= theta * mu.
-        df["ou_theta"] = -slope
+        # AR(1) slope b = exp(-theta); regression slope = b - 1, so theta = -ln(1 + slope).
+        df["ou_theta"] = -np.log1p(slope)
         df["ou_mu"] = x_mean - y_mean / slope.replace(0.0, np.nan)
         df["ou_half_life"] = np.log(2.0) / df["ou_theta"].where(df["ou_theta"] > 0.0)
 
