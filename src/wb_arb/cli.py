@@ -11,7 +11,13 @@ from rich.console import Console
 from rich.table import Table
 
 from wb_arb.config import AppConfig
-from wb_arb.engine import evaluate_and_execute, evaluate_latest_signal, run_backtest, trades_to_dataframe
+from wb_arb.engine import (
+    evaluate_and_execute,
+    evaluate_latest_signal,
+    run_backtest,
+    run_sweep,
+    trades_to_dataframe,
+)
 from wb_arb.plugins import bootstrap_plugins, registry
 
 app = typer.Typer(
@@ -146,6 +152,49 @@ def backtest(
         out.parent.mkdir(parents=True, exist_ok=True)
         df.to_csv(out, index=False)
         console.print(f"Wrote {len(trades)} trades -> {out}")
+
+
+@app.command()
+def sweep(
+    config: Optional[Path] = typer.Option(None, "--config", "-c", help="JSON config file"),
+    strategy: Optional[str] = typer.Option(None, "--strategy", "-s", help="Strategy plugin name"),
+    grid_json: str = typer.Option(..., "--grid", "-g", help='JSON param grid, e.g. \'{"gap_thresh_bps":[40,60,80]}\''),
+    data_source: Optional[str] = typer.Option(None, "--data-source", help="Data provider plugin name"),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir", help="Override data directory"),
+) -> None:
+    """Grid-search strategy params and rank combos by profit factor / Sharpe."""
+    cfg = _load_config(config, strategy=strategy, data_source=data_source, data_dir=data_dir)
+    _bootstrap(cfg.extra_plugins)
+    try:
+        grid = json.loads(grid_json)
+    except json.JSONDecodeError as exc:
+        err_console.print(f"[red]Invalid --grid JSON: {exc}[/red]")
+        raise typer.Exit(code=2)
+    if not isinstance(grid, dict):
+        err_console.print("[red]--grid must be a JSON object of param -> value|list[/red]")
+        raise typer.Exit(code=2)
+    results = run_sweep(cfg, grid)
+    if not results:
+        console.print("[yellow]Empty grid - nothing to sweep.[/yellow]")
+        raise typer.Exit(code=1)
+
+    def _fmt_params(p: dict) -> str:
+        return ",".join(f"{k}={v}" for k, v in p.items())
+
+    table = Table(title=f"Sweep: {cfg.run.strategy}")
+    for col in ("rank", "params", "trades", "win_rate", "avg_net", "total_net",
+                "pf", "sharpe", "sortino", "t_stat", "max_dd"):
+        table.add_column(col)
+    for i, r in enumerate(results, 1):
+        if "error" in r:
+            table.add_row(str(i), _fmt_params(r["params"]), "-", "-", "-", "-", "-", "-", "-", "-", r["error"][:40])
+            continue
+        table.add_row(
+            str(i), _fmt_params(r["params"]), str(r["trades"]), str(r["win_rate"]),
+            f"{r['avg_net']:.6f}", f"{r['total_net']:.6f}", str(r["profit_factor"]),
+            str(r["sharpe"]), str(r["sortino"]), str(r["t_stat"]), f"{r['max_drawdown']:.6f}",
+        )
+    console.print(table)
 
 
 @app.command()
