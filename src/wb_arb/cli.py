@@ -18,6 +18,7 @@ from wb_arb.engine import (
     run_sweep,
     trades_to_dataframe,
 )
+from wb_arb.models import AssetClass
 from wb_arb.plugins import bootstrap_plugins, registry
 
 app = typer.Typer(
@@ -195,6 +196,65 @@ def sweep(
             str(r["sharpe"]), str(r["sortino"]), str(r["t_stat"]), f"{r['max_drawdown']:.6f}",
         )
     console.print(table)
+
+
+@app.command()
+def doctor(
+    config: Optional[Path] = typer.Option(None, "--config", "-c", help="JSON config file"),
+    strategy: Optional[str] = typer.Option(None, "--strategy", "-s", help="Strategy plugin name"),
+    data_source: Optional[str] = typer.Option(None, "--data-source", help="Data provider plugin name"),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir", help="Override data directory"),
+) -> None:
+    """Preflight check: config validity, plugin resolution, and data file presence."""
+    problems = 0
+    try:
+        cfg = _load_config(config, strategy=strategy, data_source=data_source, data_dir=data_dir)
+    except Exception as exc:
+        err_console.print(f"[red]Config failed to load: {exc}[/red]")
+        raise typer.Exit(code=2)
+
+    _bootstrap(cfg.extra_plugins)
+    console.print(f"[green]Config OK[/green] (strategy={cfg.run.strategy}, provider={cfg.data.provider})")
+
+    try:
+        strat = registry.get_strategy(cfg.run.strategy)
+        console.print(f"[green]Strategy OK[/green]: {strat.meta.description}")
+    except KeyError as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        problems += 1
+        raise typer.Exit(code=2)
+
+    for f_name in cfg.run.filters:
+        try:
+            registry.get_filter(f_name)
+            console.print(f"[green]Filter OK[/green]: {f_name}")
+        except KeyError as exc:
+            err_console.print(f"[red]{exc}[/red]")
+            problems += 1
+
+    try:
+        registry.get_data(cfg.data.provider)
+        console.print(f"[green]Data provider OK[/green]: {cfg.data.provider}")
+    except KeyError as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        problems += 1
+
+    # data presence check for csv provider
+    if cfg.data.provider == "csv":
+        base = Path(cfg.data.data_dir)
+        prefix = {AssetClass.ETF: ("USO", "BNO"), AssetClass.FUTURES: ("WTI", "BRENT")}[strat.asset_class]
+        for label in prefix:
+            f = base / f"{label}_{strat.required_interval}.csv"
+            if f.exists():
+                console.print(f"[green]Data OK[/green]: {f}")
+            else:
+                err_console.print(f"[red]Missing data file: {f}[/red]")
+                problems += 1
+
+    if problems:
+        err_console.print(f"[red]{problems} problem(s) found.[/red]")
+        raise typer.Exit(code=1)
+    console.print("[green]All checks passed.[/green]")
 
 
 @app.command()

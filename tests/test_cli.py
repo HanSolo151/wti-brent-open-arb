@@ -59,3 +59,42 @@ def test_signal_no_data_dir_fails_clean(tmp_path):
         "--data-dir", str(tmp_path / "empty"),
     ])
     assert res.exit_code == 2
+
+
+def test_doctor_ok(tmp_path):
+    data_dir = tmp_path / "crude"
+    idx = daily_index("2024-01-02", 10)
+    write_csv_pair(data_dir, "1d", make_ohlcv(idx, 80.0), make_ohlcv(idx, 82.0),
+                   wti_name="USO", br_name="BNO")
+    res = runner.invoke(app, [
+        "doctor", "-s", "etf_daily_open_fade", "--data-dir", str(data_dir),
+    ])
+    assert res.exit_code == 0, res.output
+    assert "All checks passed" in res.output
+
+
+def test_doctor_missing_data_fails(tmp_path):
+    res = runner.invoke(app, [
+        "doctor", "-s", "etf_daily_open_fade", "--data-dir", str(tmp_path / "nope"),
+    ])
+    assert res.exit_code == 1
+    assert "Missing data file" in res.output
+
+
+def test_sweep_command(tmp_path):
+    data_dir = tmp_path / "crude"
+    idx = daily_index("2024-01-02", 30)
+    write_csv_pair(data_dir, "1d", make_ohlcv(idx, 80.0), make_ohlcv(idx, 82.0),
+                   wti_name="USO", br_name="BNO")
+    res = runner.invoke(app, [
+        "sweep", "-s", "etf_daily_open_fade",
+        "--data-dir", str(data_dir),
+        "--grid", '{"gap_thresh_bps":[10,5000]}',
+    ])
+    assert res.exit_code == 0, res.output
+    assert "Sweep" in res.output
+
+
+def test_sweep_bad_grid_json(tmp_path):
+    res = runner.invoke(app, ["sweep", "--grid", "not json"])
+    assert res.exit_code == 2
