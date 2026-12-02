@@ -24,6 +24,10 @@ src/wb_arb/
     execution/         # paper_sim (JSONL ledger), ibkr (dry-run + live skeleton)
 configs/               # JSON run configs (default, paper_etf, live_futures)
 tests/                 # pytest suite
+docs/
+  data_audit.md        # feed inventory + roll/glitch/session artifacts
+  backtest_results.md  # clean strategy results, controls, verdict
+.github/workflows/     # CI: pytest matrix on every push/PR
 ```
 
 Everything is registered through `wb_arb.plugins.registry`. Built-ins self-register on
@@ -69,7 +73,9 @@ scalar or a list (lists expand as a cartesian product). See `configs/` for examp
 
 `london_ny_follow` exists mainly as an A/B control: on current data it loses
 badly (PF ~0.15), which is itself evidence the fade edge is real rather than a
-data artifact.
+data artifact. Full numbers and the data-artifact audit are in
+[`docs/backtest_results.md`](docs/backtest_results.md) and
+[`docs/data_audit.md`](docs/data_audit.md).
 
 ## Safety
 
