@@ -1,4 +1,9 @@
-"""Plugin registry supporting built-ins, dynamic file plugins, and entry points."""
+"""Plugin registry supporting built-ins, dynamic file plugins, and entry points.
+
+The registry contract mirrors the internal desk research bus: plugins are
+looked up by string name and must expose a `meta` PluginMeta. Keeping the same
+shape here means strategy/filter modules port back and forth with minimal edits.
+"""
 
 from __future__ import annotations
 
